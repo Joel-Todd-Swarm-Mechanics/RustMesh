@@ -7,6 +7,15 @@ on:
         description: "Release tag (e.g. v2.3.0)"
         required: true
         default: "v2.3.0"
+      platforms:
+        description: "Target platforms (all, linux-windows, macos-only)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - linux-windows
+          - macos-only
 
 permissions:
   contents: write
@@ -36,6 +45,7 @@ jobs:
             ext: ""
             archive_ext: "tar.gz"
     runs-on: ${{ matrix.os }}
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == '' || (inputs.platforms == 'macos-only' && matrix.target == 'macos-aarch64') || (inputs.platforms == 'linux-windows' && matrix.target != 'macos-aarch64') }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux GUI dev libraries
@@ -95,6 +105,7 @@ jobs:
           subject-path: "dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}"
   publish-release:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform release artifacts
@@ -102,21 +113,32 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Build sorted combined SHA256SUMS.txt
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd release-assets
-          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
-          LC_ALL=C sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
-      - name: Create or update GitHub Release
+      - name: Build sorted combined SHA256SUMS.txt and publish GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          cd release-assets
+          ARCHIVES=( *.zip *.tar.gz )
+          if [ "${#ARCHIVES[@]}" -eq 0 ]; then
+            echo "ERROR: no platform release archives were produced." >&2
+            exit 1
+          fi
           if ! gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
             gh release create "${{ inputs.tag }}" --target "${{ github.sha }}" --title "RustMesh ${{ inputs.tag }}" --generate-notes
           fi
-          gh release upload "${{ inputs.tag }}" release-assets/*.zip release-assets/*.tar.gz release-assets/*.cdx.json release-assets/SHA256SUMS.txt --clobber
+          sha256sum "${ARCHIVES[@]}" > NEW_SHA256SUMS.txt
+          if gh release download "${{ inputs.tag }}" --pattern "SHA256SUMS.txt" --output EXISTING_SHA256SUMS.txt >/dev/null 2>&1; then
+            awk 'NR==FNR { seen[$2]=1; next } !($2 in seen)' NEW_SHA256SUMS.txt EXISTING_SHA256SUMS.txt > MERGED_SHA256SUMS.txt
+            cat NEW_SHA256SUMS.txt >> MERGED_SHA256SUMS.txt
+            mv MERGED_SHA256SUMS.txt SHA256SUMS.txt
+            rm -f EXISTING_SHA256SUMS.txt NEW_SHA256SUMS.txt
+          else
+            mv NEW_SHA256SUMS.txt SHA256SUMS.txt
+          fi
+          LC_ALL=C sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
+          UPLOAD_FILES=( *.zip *.tar.gz *.cdx.json SHA256SUMS.txt )
+          gh release upload "${{ inputs.tag }}" "${UPLOAD_FILES[@]}" --clobber

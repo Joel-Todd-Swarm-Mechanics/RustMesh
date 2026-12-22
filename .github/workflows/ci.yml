@@ -11,6 +11,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == '' || (inputs.platforms == 'macos-only' && matrix.target == 'macos-aarch64') || (inputs.platforms == 'linux-windows' && matrix.target != 'macos-aarch64') }}
     steps:
       - uses: actions/checkout@v4
         with:

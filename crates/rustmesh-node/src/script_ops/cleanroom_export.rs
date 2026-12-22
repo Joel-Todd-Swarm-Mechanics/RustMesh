@@ -167,6 +167,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == '' || (inputs.platforms == 'macos-only' && matrix.target == 'macos-aarch64') || (inputs.platforms == 'linux-windows' && matrix.target != 'macos-aarch64') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -214,6 +215,15 @@ on:
         description: "Release tag (e.g. v__VERSION__)"
         required: true
         default: "v__VERSION__"
+      platforms:
+        description: "Target platforms (all, linux-windows, macos-only)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - linux-windows
+          - macos-only
 
 permissions:
   contents: write
@@ -243,6 +253,7 @@ jobs:
             ext: ""
             archive_ext: "tar.gz"
     runs-on: ${{ matrix.os }}
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == '' || (inputs.platforms == 'macos-only' && matrix.target == 'macos-aarch64') || (inputs.platforms == 'linux-windows' && matrix.target != 'macos-aarch64') }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux GUI dev libraries
@@ -302,6 +313,7 @@ jobs:
           subject-path: "dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}"
   publish-release:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform release artifacts
@@ -309,24 +321,35 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Build sorted combined SHA256SUMS.txt
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd release-assets
-          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
-          LC_ALL=C sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
-      - name: Create or update GitHub Release
+      - name: Build sorted combined SHA256SUMS.txt and publish GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          cd release-assets
+          ARCHIVES=( *.zip *.tar.gz )
+          if [ "${#ARCHIVES[@]}" -eq 0 ]; then
+            echo "ERROR: no platform release archives were produced." >&2
+            exit 1
+          fi
           if ! gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
             gh release create "${{ inputs.tag }}" --target "${{ github.sha }}" --title "RustMesh ${{ inputs.tag }}" --generate-notes
           fi
-          gh release upload "${{ inputs.tag }}" release-assets/*.zip release-assets/*.tar.gz release-assets/*.cdx.json release-assets/SHA256SUMS.txt --clobber
+          sha256sum "${ARCHIVES[@]}" > NEW_SHA256SUMS.txt
+          if gh release download "${{ inputs.tag }}" --pattern "SHA256SUMS.txt" --output EXISTING_SHA256SUMS.txt >/dev/null 2>&1; then
+            awk 'NR==FNR { seen[$2]=1; next } !($2 in seen)' NEW_SHA256SUMS.txt EXISTING_SHA256SUMS.txt > MERGED_SHA256SUMS.txt
+            cat NEW_SHA256SUMS.txt >> MERGED_SHA256SUMS.txt
+            mv MERGED_SHA256SUMS.txt SHA256SUMS.txt
+            rm -f EXISTING_SHA256SUMS.txt NEW_SHA256SUMS.txt
+          else
+            mv NEW_SHA256SUMS.txt SHA256SUMS.txt
+          fi
+          LC_ALL=C sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
+          UPLOAD_FILES=( *.zip *.tar.gz *.cdx.json SHA256SUMS.txt )
+          gh release upload "${{ inputs.tag }}" "${UPLOAD_FILES[@]}" --clobber
 "#;
 
 fn rendered_public_release_yaml() -> String {
@@ -892,13 +915,13 @@ mod tests {
         assert!(rel.contains("windows-x86_64.zip"));
         assert!(rel.contains("Compress-Archive -Path *"));
         assert!(rel.contains("RUSTMESH_REPO_URL: \"https://github.com/${{ github.repository }}\""));
-        assert!(rel.contains("publish-release:\n    needs: build\n    runs-on: ubuntu-latest"));
+        assert!(rel.contains("publish-release:\n    needs: build\n    if: ${{ !cancelled() }}\n    runs-on: ubuntu-latest"));
         assert!(rel.contains("merge-multiple: true"));
-        assert!(rel.contains("sha256sum *.zip *.tar.gz > SHA256SUMS.txt"));
+        assert!(rel.contains("sha256sum \"${ARCHIVES[@]}\" > NEW_SHA256SUMS.txt"));
         assert!(rel.contains("gh release view"));
         assert!(rel.contains("gh release create"));
         assert!(rel.contains("gh release upload"));
-        assert!(rel.contains("release-assets/SHA256SUMS.txt"));
+        assert!(rel.contains("SHA256SUMS.txt"));
         for (idx, line) in rel.lines().enumerate() {
             assert!(
                 !line.starts_with('\t'),
