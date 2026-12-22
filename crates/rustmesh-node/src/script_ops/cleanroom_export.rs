@@ -231,29 +231,31 @@ permissions:
   attestations: write
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        shell: bash
+        run: |
+          case "${{ inputs.platforms }}" in
+            macos-only)
+              echo 'matrix={"include":[{"os":"macos-15","target":"macos-aarch64","ext":"","archive_ext":"tar.gz"}]}' >> "$GITHUB_OUTPUT"
+              ;;
+            linux-windows)
+              echo 'matrix={"include":[{"os":"ubuntu-latest","target":"linux-x86_64","ext":"","archive_ext":"tar.gz"},{"os":"ubuntu-24.04-arm","target":"linux-aarch64","ext":"","archive_ext":"tar.gz"},{"os":"windows-latest","target":"windows-x86_64","ext":".exe","archive_ext":"zip"}]}' >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo 'matrix={"include":[{"os":"ubuntu-latest","target":"linux-x86_64","ext":"","archive_ext":"tar.gz"},{"os":"ubuntu-24.04-arm","target":"linux-aarch64","ext":"","archive_ext":"tar.gz"},{"os":"windows-latest","target":"windows-x86_64","ext":".exe","archive_ext":"zip"},{"os":"macos-15","target":"macos-aarch64","ext":"","archive_ext":"tar.gz"}]}' >> "$GITHUB_OUTPUT"
+              ;;
+          esac
   build:
+    needs: prepare
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x86_64
-            ext: ""
-            archive_ext: "tar.gz"
-          - os: ubuntu-24.04-arm
-            target: linux-aarch64
-            ext: ""
-            archive_ext: "tar.gz"
-          - os: windows-latest
-            target: windows-x86_64
-            ext: ".exe"
-            archive_ext: "zip"
-          - os: macos-15
-            target: macos-aarch64
-            ext: ""
-            archive_ext: "tar.gz"
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    if: ${{ inputs.platforms == 'all' || inputs.platforms == '' || (inputs.platforms == 'macos-only' && matrix.target == 'macos-aarch64') || (inputs.platforms == 'linux-windows' && matrix.target != 'macos-aarch64') }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux GUI dev libraries
@@ -908,10 +910,12 @@ mod tests {
         assert!(rel.contains("on:\n  workflow_dispatch:\n    inputs:\n      tag:\n"));
         assert!(rel.contains(&format!("default: \"v{}\"", env!("CARGO_PKG_VERSION"))));
         assert!(!rel.contains("__VERSION__"));
-        assert!(rel.contains("os: ubuntu-latest\n            target: linux-x86_64"));
-        assert!(rel.contains("os: ubuntu-24.04-arm\n            target: linux-aarch64"));
-        assert!(rel.contains("os: windows-latest\n            target: windows-x86_64"));
-        assert!(rel.contains("os: macos-15\n            target: macos-aarch64"));
+        assert!(rel.contains("\"os\":\"ubuntu-latest\",\"target\":\"linux-x86_64\""));
+        assert!(rel.contains("\"os\":\"ubuntu-24.04-arm\",\"target\":\"linux-aarch64\""));
+        assert!(rel.contains("\"os\":\"windows-latest\",\"target\":\"windows-x86_64\""));
+        assert!(rel.contains("\"os\":\"macos-15\",\"target\":\"macos-aarch64\""));
+        assert!(rel.contains("matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}"));
+        assert!(!rel.contains("if: ${{ inputs.platforms"));
         assert!(rel.contains("windows-x86_64.zip"));
         assert!(rel.contains("Compress-Archive -Path *"));
         assert!(rel.contains("RUSTMESH_REPO_URL: \"https://github.com/${{ github.repository }}\""));
