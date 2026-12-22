@@ -428,8 +428,10 @@ fn v200_builds_betelgeuse_basinkv_512k_strata_and_dflash2_commands() {
 fn builds_real_wsl_sglang_and_vllm_commands_with_radix_and_fp8_kv() {
     let sup = RealProcessSupervisor::new();
     if resolve_binary_path("RUSTMESH_WSL_BIN", "wsl").is_some() {
+        let mut sg_req = sample_req("wsl_sglang", "Qwen/Qwen3-8B");
+        sg_req.kv_cache_quant = Some("fp8".to_string());
         let sg = sup
-            .build_launch_command(&sample_req("wsl_sglang", "Qwen/Qwen3-8B"), 11441)
+            .build_launch_command(&sg_req, 11441)
             .expect("sglang launch spec");
         assert!(sg.args.contains(&"sglang.launch_server".to_string()));
         assert!(sg.args.contains(&"--chunked-prefill-size".to_string()));
@@ -437,8 +439,10 @@ fn builds_real_wsl_sglang_and_vllm_commands_with_radix_and_fp8_kv() {
         assert!(sg.args.contains(&"fp8_e5m2".to_string()));
         assert!(sg.args.contains(&"127.0.0.1".to_string()));
 
+        let mut vl_req = sample_req("wsl_vllm", "Qwen/Qwen3-8B");
+        vl_req.kv_cache_quant = Some("fp8".to_string());
         let vl = sup
-            .build_launch_command(&sample_req("wsl_vllm", "Qwen/Qwen3-8B"), 11442)
+            .build_launch_command(&vl_req, 11442)
             .expect("vllm launch spec");
         assert!(vl.args.contains(&"--enable-prefix-caching".to_string()));
         assert!(vl.args.contains(&"--enable-chunked-prefill".to_string()));
