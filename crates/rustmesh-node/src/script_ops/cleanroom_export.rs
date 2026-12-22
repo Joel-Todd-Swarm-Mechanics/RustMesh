@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -238,7 +238,7 @@ jobs:
             target: windows-x86_64
             ext: ".exe"
             archive_ext: "zip"
-          - os: macos-latest
+          - os: macos-15
             target: macos-aarch64
             ext: ""
             archive_ext: "tar.gz"
@@ -888,7 +888,7 @@ mod tests {
         assert!(rel.contains("os: ubuntu-latest\n            target: linux-x86_64"));
         assert!(rel.contains("os: ubuntu-24.04-arm\n            target: linux-aarch64"));
         assert!(rel.contains("os: windows-latest\n            target: windows-x86_64"));
-        assert!(rel.contains("os: macos-latest\n            target: macos-aarch64"));
+        assert!(rel.contains("os: macos-15\n            target: macos-aarch64"));
         assert!(rel.contains("windows-x86_64.zip"));
         assert!(rel.contains("Compress-Archive -Path *"));
         assert!(rel.contains("RUSTMESH_REPO_URL: \"https://github.com/${{ github.repository }}\""));
