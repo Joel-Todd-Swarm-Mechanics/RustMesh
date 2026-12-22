@@ -31,7 +31,7 @@ jobs:
             target: windows-x86_64
             ext: ".exe"
             archive_ext: "zip"
-          - os: macos-14
+          - os: macos-latest
             target: macos-aarch64
             ext: ""
             archive_ext: "tar.gz"
