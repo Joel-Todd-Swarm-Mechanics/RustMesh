@@ -92,6 +92,7 @@ logs/
 *audit*.jsonl
 *secret*
 *credential*
+!/crates/**/*.rs
 .env
 .env.*
 secrets/
@@ -164,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -237,15 +238,13 @@ jobs:
             target: windows-x86_64
             ext: ".exe"
             archive_ext: "zip"
-          - os: macos-14
+          - os: macos-latest
             target: macos-aarch64
             ext: ""
             archive_ext: "tar.gz"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag }}
       - name: Install Linux GUI dev libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
@@ -325,7 +324,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
-            gh release create "${{ inputs.tag }}" --title "RustMesh ${{ inputs.tag }}" --generate-notes
+            gh release create "${{ inputs.tag }}" --target "${{ github.sha }}" --title "RustMesh ${{ inputs.tag }}" --generate-notes
           fi
           gh release upload "${{ inputs.tag }}" release-assets/*.zip release-assets/*.tar.gz release-assets/*.cdx.json release-assets/SHA256SUMS.txt --clobber
 "#;
@@ -877,6 +876,7 @@ mod tests {
         assert!(PUBLIC_GITIGNORE.contains(".agent/\n"));
         assert!(PUBLIC_GITIGNORE.contains("\nagent/\n"));
         assert!(PUBLIC_GITIGNORE.contains("\ndecisions/\n"));
+        assert!(PUBLIC_GITIGNORE.contains("\n!/crates/**/*.rs\n"));
         assert!(!PUBLIC_CI_YAML.contains("fetch-depth: 50"));
         assert!(PUBLIC_CI_YAML.contains("cargo run -p rustmesh_node -- repo-audit ."));
         assert!(!PUBLIC_CI_YAML.contains("cargo run -p rustmesh-node"));
@@ -888,7 +888,7 @@ mod tests {
         assert!(rel.contains("os: ubuntu-latest\n            target: linux-x86_64"));
         assert!(rel.contains("os: ubuntu-24.04-arm\n            target: linux-aarch64"));
         assert!(rel.contains("os: windows-latest\n            target: windows-x86_64"));
-        assert!(rel.contains("os: macos-14\n            target: macos-aarch64"));
+        assert!(rel.contains("os: macos-latest\n            target: macos-aarch64"));
         assert!(rel.contains("windows-x86_64.zip"));
         assert!(rel.contains("Compress-Archive -Path *"));
         assert!(rel.contains("RUSTMESH_REPO_URL: \"https://github.com/${{ github.repository }}\""));

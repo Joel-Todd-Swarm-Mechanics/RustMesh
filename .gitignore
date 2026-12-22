@@ -20,6 +20,7 @@ logs/
 *audit*.jsonl
 *secret*
 *credential*
+!/crates/**/*.rs
 .env
 .env.*
 secrets/
