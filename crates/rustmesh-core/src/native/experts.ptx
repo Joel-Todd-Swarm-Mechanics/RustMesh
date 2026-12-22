@@ -1,0 +1,952 @@
+// SPDX-License-Identifier: Apache-2.0
+// Specialized raw GGUF expert projection kernels. Concatenate after matvec.ptx.
+// Thirty-two lanes (one warp) per output row, four rows per CTA (128 threads).
+// Grid: (rows / 4, experts, 1), Block: (128, 1, 1).
+// Each superblock of 256 weights executes in 8 coalesced warp iterations
+// (one 32-element group = 128 contiguous FP32 input bytes per iteration).
+// Host validates format, cols % 256 == 0, rows % 16 == 0, alignment and extents.
+
+.visible .entry expert_q2k(
+    .param .u64 pointers, .param .u64 inputs, .param .u64 outputs,
+    .param .u64 table, .param .u32 cols, .param .u32 rows, .param .u32 input_stride
+) {
+    .reg .pred p;
+    .reg .b16 hval;
+    .reg .b32 nc, nr, stride, expert, row, wlane, blocks, group, a, b, c, d;
+    .reg .b64 ptrs, x, y, w, off, addr, row_bytes;
+    .reg .f32 base, minbase, gain, scale, value, acc, v, t;
+
+    ld.param.u64 ptrs, [pointers];
+    ld.param.u64 x, [inputs];
+    ld.param.u64 y, [outputs];
+    ld.param.u32 nc, [cols];
+    ld.param.u32 nr, [rows];
+    ld.param.u32 stride, [input_stride];
+
+    mov.u32 expert, %ctaid.y;
+    mov.u32 a, %ctaid.x;
+    mov.u32 b, %tid.x;
+    shr.u32 row, b, 5;
+    mad.lo.u32 row, a, 4, row;
+    and.b32 wlane, b, 31;
+    shr.u32 blocks, nc, 8;
+
+    mul.wide.u32 row_bytes, blocks, 84;
+    cvt.u64.u32 off, row;
+    mul.lo.u64 off, off, row_bytes;
+    mad.wide.u32 addr, expert, 8, ptrs;
+    ld.global.nc.u64 w, [addr];
+    add.u64 w, w, off;
+
+    mul.wide.u32 off, expert, stride;
+    cvt.u64.u32 addr, wlane;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 x, x, off;
+
+    mul.wide.u32 off, expert, nr;
+    cvt.u64.u32 addr, row;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 y, y, off;
+
+    mov.f32 acc, 0f00000000;
+    shr.u32 d, wlane, 4; // 0 or 1 half within 32-weight group
+
+q2_block:
+    ld.global.nc.b16 hval, [w+80];
+    cvt.f32.f16 base, hval;
+    ld.global.nc.b16 hval, [w+82];
+    cvt.f32.f16 minbase, hval;
+    mov.u32 group, 0;
+
+q2_group:
+    mad.lo.u32 a, group, 2, d;
+    mad.wide.u32 addr, a, 1, w;
+    ld.global.nc.u8 c, [addr];
+    and.b32 a, c, 15;
+    shr.u32 b, c, 4;
+    cvt.rn.f32.u32 gain, a;
+    mul.rn.f32 scale, base, gain;
+    cvt.rn.f32.u32 t, b;
+    mul.rn.f32 t, minbase, t;
+
+    shr.u32 a, group, 2;
+    mad.lo.u32 a, a, 32, wlane;
+    mad.wide.u32 addr, a, 1, w;
+    ld.global.nc.u8 c, [addr+16];
+    and.b32 a, group, 3;
+    shl.b32 a, a, 1;
+    shr.u32 c, c, a;
+    and.b32 c, c, 3;
+    cvt.rn.f32.u32 value, c;
+    neg.f32 t, t;
+    fma.rn.f32 value, scale, value, t;
+
+    ld.global.nc.f32 v, [x];
+    fma.rn.f32 acc, value, v, acc;
+    add.u64 x, x, 128;
+    add.u32 group, group, 1;
+    setp.lt.u32 p, group, 8;
+    @p bra q2_group;
+
+    add.u64 w, w, 84;
+    sub.u32 blocks, blocks, 1;
+    setp.ne.u32 p, blocks, 0;
+    @p bra q2_block;
+
+    shfl.sync.bfly.b32 t, acc, 16, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 8, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 4, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 2, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 1, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    setp.eq.u32 p, wlane, 0;
+    @p st.global.f32 [y], acc;
+    ret;
+}
+
+.visible .entry expert_q3k(
+    .param .u64 pointers, .param .u64 inputs, .param .u64 outputs,
+    .param .u64 table, .param .u32 cols, .param .u32 rows, .param .u32 input_stride
+) {
+    .reg .pred p;
+    .reg .b16 hval;
+    .reg .b32 nc, nr, stride, expert, row, wlane, blocks, group, a, b, c, d, sidx, half_bit;
+    .reg .b64 ptrs, x, y, w, off, addr, row_bytes;
+    .reg .f32 base, gain, scale, value, acc, v, t;
+
+    ld.param.u64 ptrs, [pointers];
+    ld.param.u64 x, [inputs];
+    ld.param.u64 y, [outputs];
+    ld.param.u32 nc, [cols];
+    ld.param.u32 nr, [rows];
+    ld.param.u32 stride, [input_stride];
+
+    mov.u32 expert, %ctaid.y;
+    mov.u32 a, %ctaid.x;
+    mov.u32 b, %tid.x;
+    shr.u32 row, b, 5;
+    mad.lo.u32 row, a, 4, row;
+    and.b32 wlane, b, 31;
+    shr.u32 blocks, nc, 8;
+
+    mul.wide.u32 row_bytes, blocks, 110;
+    cvt.u64.u32 off, row;
+    mul.lo.u64 off, off, row_bytes;
+    mad.wide.u32 addr, expert, 8, ptrs;
+    ld.global.nc.u64 w, [addr];
+    add.u64 w, w, off;
+
+    mul.wide.u32 off, expert, stride;
+    cvt.u64.u32 addr, wlane;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 x, x, off;
+
+    mul.wide.u32 off, expert, nr;
+    cvt.u64.u32 addr, row;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 y, y, off;
+
+    mov.f32 acc, 0f00000000;
+    shr.u32 half_bit, wlane, 4;
+
+q3_block:
+    ld.global.nc.b16 hval, [w+108];
+    cvt.f32.f16 base, hval;
+    mov.u32 group, 0;
+
+q3_group:
+    mad.lo.u32 sidx, group, 2, half_bit;
+    and.b32 a, sidx, 7;
+    mad.wide.u32 addr, a, 1, w;
+    ld.global.nc.u8 a, [addr+96];
+    shr.u32 b, sidx, 3;
+    shl.b32 b, b, 2;
+    shr.u32 a, a, b;
+    and.b32 a, a, 15;
+
+    and.b32 b, sidx, 3;
+    mad.wide.u32 addr, b, 1, w;
+    ld.global.nc.u8 b, [addr+104];
+    shr.u32 c, sidx, 2;
+    shl.b32 c, c, 1;
+    shr.u32 b, b, c;
+    and.b32 b, b, 3;
+    shl.b32 b, b, 4;
+    or.b32 a, a, b;
+    sub.u32 a, a, 32;
+    cvt.rn.f32.s32 gain, a;
+    mul.rn.f32 scale, base, gain;
+
+    shr.u32 a, group, 2;
+    mad.lo.u32 a, a, 32, wlane;
+    mad.wide.u32 addr, a, 1, w;
+    ld.global.nc.u8 c, [addr+32];
+    and.b32 d, group, 3;
+    shl.b32 d, d, 1;
+    shr.u32 c, c, d;
+    and.b32 c, c, 3;
+
+    mad.wide.u32 addr, wlane, 1, w;
+    ld.global.nc.u8 b, [addr];
+    shr.u32 b, b, group;
+    and.b32 b, b, 1;
+    shl.b32 b, b, 2;
+    add.u32 c, c, b;
+    sub.u32 c, c, 4;
+    cvt.rn.f32.s32 value, c;
+    mul.rn.f32 value, scale, value;
+
+    ld.global.nc.f32 v, [x];
+    fma.rn.f32 acc, value, v, acc;
+    add.u64 x, x, 128;
+    add.u32 group, group, 1;
+    setp.lt.u32 p, group, 8;
+    @p bra q3_group;
+
+    add.u64 w, w, 110;
+    sub.u32 blocks, blocks, 1;
+    setp.ne.u32 p, blocks, 0;
+    @p bra q3_block;
+
+    shfl.sync.bfly.b32 t, acc, 16, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 8, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 4, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 2, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 1, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    setp.eq.u32 p, wlane, 0;
+    @p st.global.f32 [y], acc;
+    ret;
+}
+
+.visible .entry expert_iq2xxs(
+    .param .u64 pointers, .param .u64 inputs, .param .u64 outputs,
+    .param .u64 table, .param .u32 cols, .param .u32 rows, .param .u32 input_stride
+) {
+    .reg .pred p;
+    .reg .b16 hval;
+    .reg .b32 nc, nr, stride, expert, row, wlane, sublane, lane, blocks, group;
+    .reg .b32 a, b, c, code, mask, mag, bits, sub7;
+    .reg .b64 ptrs, x, y, lut, w, off, addr, row_bytes;
+    .reg .f32 base, gain, scale, value, acc, v, t;
+
+    ld.param.u64 ptrs, [pointers];
+    ld.param.u64 x, [inputs];
+    ld.param.u64 y, [outputs];
+    ld.param.u64 lut, [table];
+    ld.param.u32 nc, [cols];
+    ld.param.u32 nr, [rows];
+    ld.param.u32 stride, [input_stride];
+
+    mov.u32 expert, %ctaid.y;
+    mov.u32 a, %ctaid.x;
+    mov.u32 b, %tid.x;
+    shr.u32 row, b, 5;
+    mad.lo.u32 row, a, 4, row;
+    and.b32 wlane, b, 31;
+    shr.u32 sublane, wlane, 3;
+    and.b32 lane, wlane, 7;
+    mul.lo.u32 sub7, sublane, 7;
+    shr.u32 blocks, nc, 8;
+
+    mul.wide.u32 row_bytes, blocks, 66;
+    cvt.u64.u32 off, row;
+    mul.lo.u64 off, off, row_bytes;
+    mad.wide.u32 addr, expert, 8, ptrs;
+    ld.global.nc.u64 w, [addr];
+    add.u64 w, w, off;
+
+    mul.wide.u32 off, expert, stride;
+    cvt.u64.u32 addr, wlane;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 x, x, off;
+
+    mul.wide.u32 off, expert, nr;
+    cvt.u64.u32 addr, row;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 y, y, off;
+
+    mov.f32 acc, 0f00000000;
+
+iq2xxs_block:
+    ld.global.nc.b16 hval, [w];
+    cvt.f32.f16 base, hval;
+    mov.u32 group, 0;
+
+iq2xxs_group:
+    mad.wide.u32 addr, group, 8, w;
+    ld.global.nc.u16 a, [addr+6];
+    ld.global.nc.u16 b, [addr+8];
+    shl.b32 b, b, 16;
+    or.b32 c, a, b;
+    shr.u32 a, c, 28;
+    cvt.rn.f32.u32 gain, a;
+    add.rn.f32 gain, gain, 0f3f000000;
+    mul.rn.f32 gain, gain, 0f3e800000;
+    mul.rn.f32 scale, base, gain;
+
+    shr.u32 mask, c, sub7;
+    and.b32 mask, mask, 127;
+    popc.b32 a, mask;
+    and.b32 a, a, 1;
+    shl.b32 a, a, 7;
+    or.b32 mask, mask, a;
+
+    cvt.u64.u32 off, sublane;
+    add.u64 addr, addr, off;
+    ld.global.nc.u8 code, [addr+2];
+    mad.wide.u32 addr, code, 8, lut;
+    cvt.u64.u32 off, lane;
+    add.u64 addr, addr, off;
+    ld.global.nc.u8 mag, [addr];
+
+    cvt.rn.f32.u32 value, mag;
+    mul.rn.f32 value, value, scale;
+    shr.u32 a, mask, lane;
+    and.b32 a, a, 1;
+    shl.b32 a, a, 31;
+    mov.b32 bits, value;
+    xor.b32 bits, bits, a;
+    mov.b32 value, bits;
+
+    ld.global.nc.f32 v, [x];
+    fma.rn.f32 acc, value, v, acc;
+    add.u64 x, x, 128;
+    add.u32 group, group, 1;
+    setp.lt.u32 p, group, 8;
+    @p bra iq2xxs_group;
+
+    add.u64 w, w, 66;
+    sub.u32 blocks, blocks, 1;
+    setp.ne.u32 p, blocks, 0;
+    @p bra iq2xxs_block;
+
+    shfl.sync.bfly.b32 t, acc, 16, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 8, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 4, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 2, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 1, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    setp.eq.u32 p, wlane, 0;
+    @p st.global.f32 [y], acc;
+    ret;
+}
+
+.visible .entry expert_iq2xs(
+    .param .u64 pointers, .param .u64 inputs, .param .u64 outputs,
+    .param .u64 table, .param .u32 cols, .param .u32 rows, .param .u32 input_stride
+) {
+    .reg .pred p;
+    .reg .b16 hval;
+    .reg .b32 nc, nr, stride, expert, row, wlane, sublane, lane, blocks, group, step;
+    .reg .b32 a, b, c, code, mask, mag, bits, scale_shift;
+    .reg .b64 ptrs, x, y, lut, w, off, addr, row_bytes;
+    .reg .f32 base, gain, scale, value, acc, v, t;
+
+    ld.param.u64 ptrs, [pointers];
+    ld.param.u64 x, [inputs];
+    ld.param.u64 y, [outputs];
+    ld.param.u64 lut, [table];
+    ld.param.u32 nc, [cols];
+    ld.param.u32 nr, [rows];
+    ld.param.u32 stride, [input_stride];
+
+    mov.u32 expert, %ctaid.y;
+    mov.u32 a, %ctaid.x;
+    mov.u32 b, %tid.x;
+    shr.u32 row, b, 5;
+    mad.lo.u32 row, a, 4, row;
+    and.b32 wlane, b, 31;
+    shr.u32 sublane, wlane, 3;
+    and.b32 lane, wlane, 7;
+    shr.u32 scale_shift, sublane, 1;
+    shl.b32 scale_shift, scale_shift, 2;
+    shr.u32 blocks, nc, 8;
+
+    mul.wide.u32 row_bytes, blocks, 74;
+    cvt.u64.u32 off, row;
+    mul.lo.u64 off, off, row_bytes;
+    mad.wide.u32 addr, expert, 8, ptrs;
+    ld.global.nc.u64 w, [addr];
+    add.u64 w, w, off;
+
+    mul.wide.u32 off, expert, stride;
+    cvt.u64.u32 addr, wlane;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 x, x, off;
+
+    mul.wide.u32 off, expert, nr;
+    cvt.u64.u32 addr, row;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 y, y, off;
+
+    mov.f32 acc, 0f00000000;
+
+iq2xs_block:
+    ld.global.nc.b16 hval, [w];
+    cvt.f32.f16 base, hval;
+    mov.u32 group, 0;
+
+iq2xs_group:
+    mad.lo.u32 step, group, 4, sublane;
+    mad.wide.u32 addr, step, 2, w;
+    ld.global.nc.u16 c, [addr+2];
+    and.b32 code, c, 511;
+    shr.u32 mask, c, 9;
+    popc.b32 a, mask;
+    and.b32 a, a, 1;
+    shl.b32 a, a, 7;
+    or.b32 mask, mask, a;
+
+    mad.wide.u32 addr, group, 1, w;
+    ld.global.nc.u8 a, [addr+66];
+    shr.u32 a, a, scale_shift;
+    and.b32 a, a, 15;
+    cvt.rn.f32.u32 gain, a;
+    add.rn.f32 gain, gain, 0f3f000000;
+    mul.rn.f32 gain, gain, 0f3e800000;
+    mul.rn.f32 scale, base, gain;
+
+    mad.wide.u32 addr, code, 8, lut;
+    cvt.u64.u32 off, lane;
+    add.u64 addr, addr, off;
+    ld.global.nc.u8 mag, [addr];
+
+    cvt.rn.f32.u32 value, mag;
+    mul.rn.f32 value, value, scale;
+    shr.u32 a, mask, lane;
+    and.b32 a, a, 1;
+    shl.b32 a, a, 31;
+    mov.b32 bits, value;
+    xor.b32 bits, bits, a;
+    mov.b32 value, bits;
+
+    ld.global.nc.f32 v, [x];
+    fma.rn.f32 acc, value, v, acc;
+    add.u64 x, x, 128;
+    add.u32 group, group, 1;
+    setp.lt.u32 p, group, 8;
+    @p bra iq2xs_group;
+
+    add.u64 w, w, 74;
+    sub.u32 blocks, blocks, 1;
+    setp.ne.u32 p, blocks, 0;
+    @p bra iq2xs_block;
+
+    shfl.sync.bfly.b32 t, acc, 16, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 8, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 4, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 2, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 1, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    setp.eq.u32 p, wlane, 0;
+    @p st.global.f32 [y], acc;
+    ret;
+}
+
+.visible .entry expert_iq3xxs(
+    .param .u64 pointers, .param .u64 inputs, .param .u64 outputs,
+    .param .u64 table, .param .u32 cols, .param .u32 rows, .param .u32 input_stride
+) {
+    .reg .pred p;
+    .reg .b16 hval;
+    .reg .b32 nc, nr, stride, expert, row, wlane, sublane, lane, lane3, qoff, blocks, group;
+    .reg .b32 a, b, c, code, mask, mag, bits, sub7;
+    .reg .b64 ptrs, x, y, lut, w, off, addr, row_bytes;
+    .reg .f32 base, gain, scale, value, acc, v, t;
+
+    ld.param.u64 ptrs, [pointers];
+    ld.param.u64 x, [inputs];
+    ld.param.u64 y, [outputs];
+    ld.param.u64 lut, [table];
+    ld.param.u32 nc, [cols];
+    ld.param.u32 nr, [rows];
+    ld.param.u32 stride, [input_stride];
+
+    mov.u32 expert, %ctaid.y;
+    mov.u32 a, %ctaid.x;
+    mov.u32 b, %tid.x;
+    shr.u32 row, b, 5;
+    mad.lo.u32 row, a, 4, row;
+    and.b32 wlane, b, 31;
+    shr.u32 sublane, wlane, 3;
+    and.b32 lane, wlane, 7;
+    and.b32 lane3, wlane, 3;
+    shr.u32 qoff, wlane, 2; // sublane * 2 + (lane >> 2)
+    mul.lo.u32 sub7, sublane, 7;
+    shr.u32 blocks, nc, 8;
+
+    mul.wide.u32 row_bytes, blocks, 98;
+    cvt.u64.u32 off, row;
+    mul.lo.u64 off, off, row_bytes;
+    mad.wide.u32 addr, expert, 8, ptrs;
+    ld.global.nc.u64 w, [addr];
+    add.u64 w, w, off;
+
+    mul.wide.u32 off, expert, stride;
+    cvt.u64.u32 addr, wlane;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 x, x, off;
+
+    mul.wide.u32 off, expert, nr;
+    cvt.u64.u32 addr, row;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 y, y, off;
+
+    mov.f32 acc, 0f00000000;
+
+iq3xxs_block:
+    ld.global.nc.b16 hval, [w];
+    cvt.f32.f16 base, hval;
+    mov.u32 group, 0;
+
+iq3xxs_group:
+    mad.wide.u32 addr, group, 4, w;
+    ld.global.nc.u16 a, [addr+66];
+    ld.global.nc.u16 b, [addr+68];
+    shl.b32 b, b, 16;
+    or.b32 c, a, b;
+    shr.u32 a, c, 28;
+    cvt.rn.f32.u32 gain, a;
+    add.rn.f32 gain, gain, 0f3f000000;
+    mul.rn.f32 gain, gain, 0f3f000000;
+    mul.rn.f32 scale, base, gain;
+
+    shr.u32 mask, c, sub7;
+    and.b32 mask, mask, 127;
+    popc.b32 a, mask;
+    and.b32 a, a, 1;
+    shl.b32 a, a, 7;
+    or.b32 mask, mask, a;
+
+    mad.lo.u32 a, group, 8, qoff;
+    mad.wide.u32 addr, a, 1, w;
+    ld.global.nc.u8 code, [addr+2];
+    mad.wide.u32 addr, code, 4, lut;
+    cvt.u64.u32 off, lane3;
+    add.u64 addr, addr, off;
+    ld.global.nc.u8 mag, [addr];
+
+    cvt.rn.f32.u32 value, mag;
+    mul.rn.f32 value, value, scale;
+    shr.u32 a, mask, lane;
+    and.b32 a, a, 1;
+    shl.b32 a, a, 31;
+    mov.b32 bits, value;
+    xor.b32 bits, bits, a;
+    mov.b32 value, bits;
+
+    ld.global.nc.f32 v, [x];
+    fma.rn.f32 acc, value, v, acc;
+    add.u64 x, x, 128;
+    add.u32 group, group, 1;
+    setp.lt.u32 p, group, 8;
+    @p bra iq3xxs_group;
+
+    add.u64 w, w, 98;
+    sub.u32 blocks, blocks, 1;
+    setp.ne.u32 p, blocks, 0;
+    @p bra iq3xxs_block;
+
+    shfl.sync.bfly.b32 t, acc, 16, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 8, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 4, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 2, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 1, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    setp.eq.u32 p, wlane, 0;
+    @p st.global.f32 [y], acc;
+    ret;
+}
+
+.visible .entry expert_iq1s(
+    .param .u64 pointers, .param .u64 inputs, .param .u64 outputs,
+    .param .u64 table, .param .u32 cols, .param .u32 rows, .param .u32 input_stride
+) {
+    .reg .pred p;
+    .reg .b16 hval;
+    .reg .b32 nc, nr, stride, expert, row, wlane, sublane, lane2, sub3, blocks, group, step;
+    .reg .b32 a, b, c, code;
+    .reg .b64 ptrs, x, y, lut, w, off, addr, row_bytes;
+    .reg .f32 base, gain, scale, value, acc, v, t, z;
+
+    ld.param.u64 ptrs, [pointers];
+    ld.param.u64 x, [inputs];
+    ld.param.u64 y, [outputs];
+    ld.param.u64 lut, [table];
+    ld.param.u32 nc, [cols];
+    ld.param.u32 nr, [rows];
+    ld.param.u32 stride, [input_stride];
+
+    mov.u32 expert, %ctaid.y;
+    mov.u32 a, %ctaid.x;
+    mov.u32 b, %tid.x;
+    shr.u32 row, b, 5;
+    mad.lo.u32 row, a, 4, row;
+    and.b32 wlane, b, 31;
+    shr.u32 sublane, wlane, 3;
+    and.b32 lane2, wlane, 7;
+    shl.b32 lane2, lane2, 1;
+    mul.lo.u32 sub3, sublane, 3;
+    shr.u32 blocks, nc, 8;
+
+    mul.wide.u32 row_bytes, blocks, 50;
+    cvt.u64.u32 off, row;
+    mul.lo.u64 off, off, row_bytes;
+    mad.wide.u32 addr, expert, 8, ptrs;
+    ld.global.nc.u64 w, [addr];
+    add.u64 w, w, off;
+
+    mul.wide.u32 off, expert, stride;
+    cvt.u64.u32 addr, wlane;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 x, x, off;
+
+    mul.wide.u32 off, expert, nr;
+    cvt.u64.u32 addr, row;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 y, y, off;
+
+    mov.f32 acc, 0f00000000;
+
+iq1s_block:
+    ld.global.nc.b16 hval, [w];
+    cvt.f32.f16 base, hval;
+    mov.u32 group, 0;
+
+iq1s_group:
+    mad.wide.u32 addr, group, 2, w;
+    ld.global.nc.u16 c, [addr+34];
+    shr.u32 a, c, sub3;
+    and.b32 a, a, 7;
+    shl.b32 a, a, 8;
+    mad.lo.u32 step, group, 4, sublane;
+    mad.wide.u32 addr, step, 1, w;
+    ld.global.nc.u8 code, [addr+2];
+    or.b32 code, code, a;
+
+    mad.wide.u32 addr, code, 2, lut;
+    ld.global.nc.u16 a, [addr];
+    shr.u32 a, a, lane2;
+    and.b32 a, a, 3;
+    and.b32 b, a, 1;
+    shr.u32 a, a, 1;
+    cvt.rn.f32.u32 t, b;
+    cvt.rn.f32.u32 z, a;
+    and.b32 a, c, 32768;
+    setp.eq.u32 p, a, 0;
+    selp.f32 gain, 0f3e000000, 0fbe000000, p;
+    add.rn.f32 value, gain, t;
+    sub.rn.f32 value, value, z;
+
+    shr.u32 a, c, 12;
+    and.b32 a, a, 7;
+    mad.lo.u32 a, a, 2, 1;
+    cvt.rn.f32.u32 gain, a;
+    mul.rn.f32 scale, base, gain;
+    mul.rn.f32 value, scale, value;
+
+    ld.global.nc.f32 v, [x];
+    fma.rn.f32 acc, value, v, acc;
+    add.u64 x, x, 128;
+    add.u32 group, group, 1;
+    setp.lt.u32 p, group, 8;
+    @p bra iq1s_group;
+
+    add.u64 w, w, 50;
+    sub.u32 blocks, blocks, 1;
+    setp.ne.u32 p, blocks, 0;
+    @p bra iq1s_block;
+
+    shfl.sync.bfly.b32 t, acc, 16, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 8, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 4, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 2, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 1, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    setp.eq.u32 p, wlane, 0;
+    @p st.global.f32 [y], acc;
+    ret;
+}
+
+.visible .entry expert_iq3s(
+    .param .u64 pointers, .param .u64 inputs, .param .u64 outputs,
+    .param .u64 table, .param .u32 cols, .param .u32 rows, .param .u32 input_stride
+) {
+    .reg .pred p;
+    .reg .b16 hval;
+    .reg .b32 nc, nr, stride, expert, row, wlane, sublane, lane, lane3, qoff, blocks, group, step;
+    .reg .b32 a, b, c, code, mask, mag, bits;
+    .reg .b64 ptrs, x, y, lut, w, off, addr, row_bytes;
+    .reg .f32 base, gain, scale, value, acc, v, t;
+
+    ld.param.u64 ptrs, [pointers];
+    ld.param.u64 x, [inputs];
+    ld.param.u64 y, [outputs];
+    ld.param.u64 lut, [table];
+    ld.param.u32 nc, [cols];
+    ld.param.u32 nr, [rows];
+    ld.param.u32 stride, [input_stride];
+
+    mov.u32 expert, %ctaid.y;
+    mov.u32 a, %ctaid.x;
+    mov.u32 b, %tid.x;
+    shr.u32 row, b, 5;
+    mad.lo.u32 row, a, 4, row;
+    and.b32 wlane, b, 31;
+    shr.u32 sublane, wlane, 3;
+    and.b32 lane, wlane, 7;
+    and.b32 lane3, wlane, 3;
+    shr.u32 qoff, wlane, 2; // 0..7 within group
+    shr.u32 blocks, nc, 8;
+
+    mul.wide.u32 row_bytes, blocks, 110;
+    cvt.u64.u32 off, row;
+    mul.lo.u64 off, off, row_bytes;
+    mad.wide.u32 addr, expert, 8, ptrs;
+    ld.global.nc.u64 w, [addr];
+    add.u64 w, w, off;
+
+    mul.wide.u32 off, expert, stride;
+    cvt.u64.u32 addr, wlane;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 x, x, off;
+
+    mul.wide.u32 off, expert, nr;
+    cvt.u64.u32 addr, row;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 y, y, off;
+
+    mov.f32 acc, 0f00000000;
+
+iq3s_block:
+    ld.global.nc.b16 hval, [w];
+    cvt.f32.f16 base, hval;
+    mov.u32 group, 0;
+
+iq3s_group:
+    mad.wide.u32 addr, group, 1, w;
+    ld.global.nc.u8 c, [addr+66];
+    shr.u32 c, c, qoff;
+    and.b32 c, c, 1;
+    shl.b32 c, c, 8;
+
+    mad.lo.u32 a, group, 8, qoff;
+    mad.wide.u32 addr, a, 1, w;
+    ld.global.nc.u8 code, [addr+2];
+    or.b32 code, code, c;
+
+    mad.lo.u32 step, group, 4, sublane;
+    mad.wide.u32 addr, step, 1, w;
+    ld.global.nc.u8 mask, [addr+74];
+
+    shr.u32 a, group, 1;
+    mad.wide.u32 addr, a, 1, w;
+    ld.global.nc.u8 a, [addr+106];
+    and.b32 b, group, 1;
+    shl.b32 b, b, 2;
+    shr.u32 a, a, b;
+    and.b32 a, a, 15;
+    mad.lo.u32 a, a, 2, 1;
+    cvt.rn.f32.u32 gain, a;
+    mul.rn.f32 scale, base, gain;
+
+    mad.wide.u32 addr, code, 4, lut;
+    cvt.u64.u32 off, lane3;
+    add.u64 addr, addr, off;
+    ld.global.nc.u8 mag, [addr];
+
+    cvt.rn.f32.u32 value, mag;
+    mul.rn.f32 value, value, scale;
+    shr.u32 a, mask, lane;
+    and.b32 a, a, 1;
+    shl.b32 a, a, 31;
+    mov.b32 bits, value;
+    xor.b32 bits, bits, a;
+    mov.b32 value, bits;
+
+    ld.global.nc.f32 v, [x];
+    fma.rn.f32 acc, value, v, acc;
+    add.u64 x, x, 128;
+    add.u32 group, group, 1;
+    setp.lt.u32 p, group, 8;
+    @p bra iq3s_group;
+
+    add.u64 w, w, 110;
+    sub.u32 blocks, blocks, 1;
+    setp.ne.u32 p, blocks, 0;
+    @p bra iq3s_block;
+
+    shfl.sync.bfly.b32 t, acc, 16, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 8, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 4, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 2, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 1, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    setp.eq.u32 p, wlane, 0;
+    @p st.global.f32 [y], acc;
+    ret;
+}
+
+.visible .entry expert_iq2s(
+    .param .u64 pointers, .param .u64 inputs, .param .u64 outputs,
+    .param .u64 table, .param .u32 cols, .param .u32 rows, .param .u32 input_stride
+) {
+    .reg .pred p;
+    .reg .b16 hval;
+    .reg .b32 nc, nr, stride, expert, row, wlane, sublane, lane, sub2, scale_shift, blocks, group, step;
+    .reg .b32 a, b, code, mask, mag, bits;
+    .reg .b64 ptrs, x, y, lut, w, off, addr, row_bytes;
+    .reg .f32 base, gain, scale, value, acc, v, t;
+
+    ld.param.u64 ptrs, [pointers];
+    ld.param.u64 x, [inputs];
+    ld.param.u64 y, [outputs];
+    ld.param.u64 lut, [table];
+    ld.param.u32 nc, [cols];
+    ld.param.u32 nr, [rows];
+    ld.param.u32 stride, [input_stride];
+
+    mov.u32 expert, %ctaid.y;
+    mov.u32 a, %ctaid.x;
+    mov.u32 b, %tid.x;
+    shr.u32 row, b, 5;
+    mad.lo.u32 row, a, 4, row;
+    and.b32 wlane, b, 31;
+    shr.u32 sublane, wlane, 3;
+    and.b32 lane, wlane, 7;
+    shl.b32 sub2, sublane, 1;
+    shr.u32 scale_shift, sublane, 1;
+    shl.b32 scale_shift, scale_shift, 2;
+    shr.u32 blocks, nc, 8;
+
+    mul.wide.u32 row_bytes, blocks, 82;
+    cvt.u64.u32 off, row;
+    mul.lo.u64 off, off, row_bytes;
+    mad.wide.u32 addr, expert, 8, ptrs;
+    ld.global.nc.u64 w, [addr];
+    add.u64 w, w, off;
+
+    mul.wide.u32 off, expert, stride;
+    cvt.u64.u32 addr, wlane;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 x, x, off;
+
+    mul.wide.u32 off, expert, nr;
+    cvt.u64.u32 addr, row;
+    add.u64 off, off, addr;
+    shl.b64 off, off, 2;
+    add.u64 y, y, off;
+
+    mov.f32 acc, 0f00000000;
+
+iq2s_block:
+    ld.global.nc.b16 hval, [w];
+    cvt.f32.f16 base, hval;
+    mov.u32 group, 0;
+
+iq2s_group:
+    mad.wide.u32 addr, group, 1, w;
+    ld.global.nc.u8 a, [addr+66];
+    shr.u32 a, a, sub2;
+    and.b32 a, a, 3;
+    shl.b32 a, a, 8;
+
+    mad.lo.u32 step, group, 4, sublane;
+    mad.wide.u32 addr, step, 1, w;
+    ld.global.nc.u8 b, [addr+2];
+    or.b32 code, a, b;
+    ld.global.nc.u8 mask, [addr+34];
+
+    mad.wide.u32 addr, group, 1, w;
+    ld.global.nc.u8 a, [addr+74];
+    shr.u32 a, a, scale_shift;
+    and.b32 a, a, 15;
+    cvt.rn.f32.u32 gain, a;
+    add.rn.f32 gain, gain, 0f3f000000;
+    mul.rn.f32 gain, gain, 0f3e800000;
+    mul.rn.f32 scale, base, gain;
+
+    mad.wide.u32 addr, code, 8, lut;
+    cvt.u64.u32 off, lane;
+    add.u64 addr, addr, off;
+    ld.global.nc.u8 mag, [addr];
+
+    cvt.rn.f32.u32 value, mag;
+    mul.rn.f32 value, value, scale;
+    shr.u32 a, mask, lane;
+    and.b32 a, a, 1;
+    shl.b32 a, a, 31;
+    mov.b32 bits, value;
+    xor.b32 bits, bits, a;
+    mov.b32 value, bits;
+
+    ld.global.nc.f32 v, [x];
+    fma.rn.f32 acc, value, v, acc;
+    add.u64 x, x, 128;
+    add.u32 group, group, 1;
+    setp.lt.u32 p, group, 8;
+    @p bra iq2s_group;
+
+    add.u64 w, w, 82;
+    sub.u32 blocks, blocks, 1;
+    setp.ne.u32 p, blocks, 0;
+    @p bra iq2s_block;
+
+    shfl.sync.bfly.b32 t, acc, 16, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 8, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 4, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 2, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    shfl.sync.bfly.b32 t, acc, 1, 31, 0xffffffff;
+    add.rn.f32 acc, acc, t;
+    setp.eq.u32 p, wlane, 0;
+    @p st.global.f32 [y], acc;
+    ret;
+}

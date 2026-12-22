@@ -1,0 +1,25 @@
+[package]
+name = "rustmesh_node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "RustMesh Single-Binary Frictionless Compute Node Agent (Windows, Linux, macOS Apple Silicon + Thunderbolt 5 RDMA/JACCL + Encrypted QUIC RPC Tunnel)"
+
+[[bin]]
+name = "rustmesh-node"
+path = "src/main.rs"
+
+[dependencies]
+blake3 = "1.8"
+hex = "0.4"
+rustmesh_core = { path = "../rustmesh-core" }
+rustmesh_hw = { path = "../rustmesh-hw" }
+rustmesh_net = { path = "../rustmesh-net" }
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = { version = "1.0.140" }
+sha2 = "0.10.8"
+sysinfo = "0.33"
+tokio = { version = "1.44.2", features = ["full"] }

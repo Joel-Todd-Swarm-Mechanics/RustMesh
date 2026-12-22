@@ -1,0 +1,30 @@
+[Unit]
+Description=RustMesh Encrypted QUIC Compute Node Agent
+Documentation=https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rustmesh
+Group=rustmesh
+Environment=RUSTMESH_NODE_DIR=/var/lib/rustmesh/node
+Environment=RUSTMESH_SUPERVISED=1
+Environment=PATH=/usr/local/cuda/bin:/opt/rocm/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/rustmesh-node join --ticket-file /etc/rustmesh/join-ticket.txt --start-rpc --auto-openai --reconnect
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+StateDirectory=rustmesh
+ReadWritePaths=/var/lib/rustmesh
+
+[Install]
+WantedBy=multi-user.target

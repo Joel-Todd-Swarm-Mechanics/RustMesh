@@ -1,0 +1,22 @@
+[package]
+name = "rustmesh_core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "RustMesh Frontier Central Inference Core: RadixAttention KV Tree, DistServe Disaggregated P/D, Sarathi Stall-Free Chunked Prefill, Adaptive Leviathan Speculative Controller, RouteLLM Thompson Cascade Router, QuixiCore Conformance Gate & Multi-Project GPU Lease Arbiter"
+
+[dependencies]
+rayon = "1.12"
+rustmesh_hw = { path = "../rustmesh-hw" }
+blake3 = "1.8"
+chrono = { version = "0.4.40", features = ["serde"] }
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+sha2 = "0.10.8"
+uuid = { version = "1.16.0", features = ["serde", "v4"] }
+
+[target.'cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")))'.dependencies]
+libloading = "0.8.9"

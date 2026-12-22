@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use, fork, benchmark, or build upon RustMesh, please cite the original software release below and retain the NOTICE file per Apache-2.0 Section 4(d)."
+title: "RustMesh: Zero-Trust Pure-Rust Heterogeneous GPU Compute & Memory Mesh"
+type: software
+version: "2.3.0"
+date-released: "2026-12-19"
+license: "Apache-2.0"
+repository-code: "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
+url: "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
+authors:
+  - family-names: "Todd"
+    given-names: "Joel"
+    affiliation: "Swarm Mechanics"
+keywords:
+  - rust
+  - distributed-inference
+  - gpu-cluster
+  - quic
+  - mixture-of-experts
+  - zero-trust
+  - vulkan
+  - cuda

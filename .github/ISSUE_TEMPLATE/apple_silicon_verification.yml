@@ -1,0 +1,60 @@
+name: Apple Silicon & Community Hardware Verification
+description: Report macOS Apple Silicon (M1 to M5), mixed Mac + PC QUIC pooling, AMD ROCm, or Intel Arc test results and rough edges
+title: "[Apple Silicon / Hardware Receipt]: "
+labels: ["hardware", "apple-silicon", "community-verification"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing RustMesh on Apple Silicon, AMD ROCm/Strix Halo, or discrete Intel Arc hardware!
+
+        Run these two commands from the release archive (or `target/release/`) to generate a zero-PII hardware proof card (`rustmesh-telemetry-bundle/public_proof_card.md`) with zero local usernames, hostnames, or paths:
+        ```bash
+        ./rustmesh-node doctor
+        ./rustmesh-node telemetry-bundle --run-inference
+        ```
+        Every verified receipt is credited in `docs/PROVEN_COMPATIBILITY_MATRIX.md`, and any macOS Metal, `MLX`, Studio UI, or `launchd` bug reported here is prioritized for rapid point-release fixes.
+  - type: input
+    id: chip_and_memory
+    attributes:
+      label: Chip / GPU Topology & Unified Memory / VRAM
+      placeholder: "e.g., Mac Studio M3 Ultra 192 GB, MacBook Pro M4 Max 64 GB + Windows RTX 4090 over LAN/Tailscale"
+    validations:
+      required: true
+  - type: dropdown
+    id: test_mode
+    attributes:
+      label: Deployment Mode Tested
+      options:
+        - Standalone macOS Apple Silicon (llama.cpp Metal)
+        - Standalone macOS Apple Silicon (MLX OpenAI server on :8000)
+        - Mixed Pool (macOS Apple Silicon + Windows/Linux NVIDIA/AMD over Encrypted QUIC)
+        - Studio Desktop GUI (macOS AppKit + Finder Model Picker)
+        - AMD ROCm / Strix Halo UMA or Discrete Intel Arc
+    validations:
+      required: true
+  - type: input
+    id: macos_or_os_version
+    attributes:
+      label: OS & Engine Build
+      placeholder: "e.g., macOS Sequoia 15.6 / Tahoe 26, llama.cpp b13525 Metal or mlx-lm"
+    validations:
+      required: true
+  - type: textarea
+    id: proof_card
+    attributes:
+      label: Zero-PII Proof Card (`rustmesh-telemetry-bundle/public_proof_card.md` or `rustmesh-node doctor`)
+      placeholder: "Paste the contents of rustmesh-telemetry-bundle/public_proof_card.md (or rustmesh-node doctor --json) here."
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: bugs_or_rough_edges
+    attributes:
+      label: Any Bugs, Rough Edges, or macOS Tuning Feedback?
+      placeholder: "Note any Metal mmap, P-core thread count, Studio UI scaling, Gatekeeper ad-hoc signature, caffeinate, launchd, or mixed-pool QUIC issues so we can patch them immediately."
+  - type: input
+    id: credit_handle
+    attributes:
+      label: GitHub / X Handle for Credit in PROVEN_COMPATIBILITY_MATRIX.md (Optional)
+      placeholder: "e.g., @yourhandle (leave blank for anonymous hardware credit)"

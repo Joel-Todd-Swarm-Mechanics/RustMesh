@@ -1,0 +1,39 @@
+name: Bounded proposal
+description: Propose a material technical or project change with evidence.
+title: "[proposal] "
+labels: ["proposal", "needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Proved problem
+      description: Identify the evidence showing the current path is insufficient.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Existing projects and alternatives considered
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: Smallest proposed change
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Acceptance, failure and rollback tests
+    validations:
+      required: true
+  - type: dropdown
+    id: breaking
+    attributes:
+      label: Breaking wire-protocol or API impact
+      options:
+        - No
+        - Yes or uncertain
+    validations:
+      required: true

@@ -1,0 +1,40 @@
+name: Hardware Tuning & Rig Benchmark
+description: Submit a GPU/interconnect tuning profile or verified multi-node tok/s benchmark
+title: "[Hardware]: "
+labels: ["hardware", "benchmark"]
+body:
+  - type: input
+    id: gpu_model
+    attributes:
+      label: GPU / Accelerator Model(s)
+      placeholder: "e.g., NVIDIA RTX 5090 + 2x Tesla P40 (Linux nvdriver), AMD Strix Halo 128GB, Apple M4 Ultra"
+    validations:
+      required: true
+  - type: dropdown
+    id: os_family
+    attributes:
+      label: Operating System(s)
+      options:
+        - Windows 11
+        - Linux (Ubuntu / Debian / CachyOS / Arch)
+        - macOS (Apple Silicon)
+        - Mixed Multi-OS Cluster
+    validations:
+      required: true
+  - type: input
+    id: interconnect
+    attributes:
+      label: Interconnect & Measured RTT
+      placeholder: "e.g., 10GbE SFP+ DAC (0.18 ms), 1GbE Cat 5e (0.45 ms), Wi-Fi 6 (4.3 ms), TB5 RDMA, Tailscale"
+    validations:
+      required: true
+  - type: textarea
+    id: probe_output
+    attributes:
+      label: Output of `rustmesh-node probe` or `rustmesh-node audit`
+      render: text
+  - type: textarea
+    id: benchmark_notes
+    attributes:
+      label: Measured Prompt / Decode tok/s & Tuning Notes
+      placeholder: "Model, quant, context length, cold load time, prompt tok/s, decode tok/s, and any kernel/driver flags."

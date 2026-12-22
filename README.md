@@ -1,0 +1,213 @@
+<div align="center">
+
+# RustMesh
+
+**Pure-Rust distributed GPU and memory pooling across Windows, Linux, and macOS.**
+
+Turn mixed desktops, homelab servers, laptops, and Apple Silicon Macs into one encrypted compute pool behind a single local OpenAI-compatible gateway, native orchestration API (`http://127.0.0.1:11435`), and built-in MCP server, with a native 60 FPS desktop control plane.
+
+[![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org)
+[![Version](https://img.shields.io/badge/version-2.3.0-0ea5e9?style=flat-square)](https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-22c55e?style=flat-square)](LICENSE)
+[![Hardware Verified](https://img.shields.io/badge/live--verified-18%20GPUs%20%7C%207%20OSes-8b5cf6?style=flat-square)](docs/PROVEN_COMPATIBILITY_MATRIX.md)
+
+[Quickstart](#quickstart) · [Standout Architecture](#standout-architecture) · [Live Benchmarks & 1 GbE Reality](#live-benchmarks--interconnect-reality) · [Native API & MCP](#api--mcp-server) · [Untested Hardware & Help Wanted](#what-we-couldnt-test-yet--join-the-build) · [Docs](#documentation)
+
+</div>
+
+---
+
+<div align="center">
+
+![RustMesh Studio live 3-GPU cluster burst over Mutual-Ed25519 QUIC](docs/assets/rustmesh-live-demo.gif)
+
+<sub>Live hardware capture (anonymized host labels): 3 Windows GPUs (RTX 4090 + RTX 3090 + RTX 3070M) streaming concurrent models simultaneously over Mutual-Ed25519 QUIC (up to <strong>595.0 combined decode tok/s</strong> on <code>llama.cpp b13633</code>).</sub>
+
+</div>
+
+## Quickstart
+
+Build native binaries on Windows, Linux, or macOS (Rust 1.88+, no Python or Node runtime required), or download from [Releases](https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases):
+
+- **OS build prerequisites:** Windows (`Visual Studio 2022 Build Tools` C++ workload), Linux (`pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev libgomp1`), macOS (`xcode-select --install`). See [docs/QUICKSTART.md](docs/QUICKSTART.md) for copy-paste install commands.
+
+```bash
+git clone https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh.git
+cd RustMesh
+cargo build --release --workspace
+
+# Check GPUs, engines, and link speeds, then launch the native Studio UI:
+./target/release/rustmesh-node doctor
+./target/release/rustmesh-studio
+```
+
+Join additional machines over LAN, Direct Ethernet, Tailscale, or WAN with a signed expiring ticket from Studio:
+
+```bash
+./target/release/rustmesh-node join rustmesh1:<signed-ticket> --start-rpc --auto-openai --reconnect
+```
+
+Point any OpenAI-compatible SDK or coding agent at `http://127.0.0.1:11435/v1`:
+
+```bash
+curl http://127.0.0.1:11435/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "x-rustmesh-privacy: local-only" \
+  -d '{"model":"rustmesh-auto","messages":[{"role":"user","content":"Explain QUIC 0-RTT in two sentences."}]}'
+```
+
+Run headless without the GUI via `RUSTMESH_ENABLE_LAN_MESH=1 ./target/release/rustmesh-daemon`.
+
+---
+
+## Standout Architecture
+
+Most local AI tools assume one machine (`Ollama`, `LM Studio`), require homogeneous Linux datacenter rigs (`vLLM`, `SGLang`), or expose raw unauthenticated TCP sockets (`llama-server --rpc`). RustMesh is a **clean-room, 7-crate Rust codebase** (`220` `.rs` files, `0` production panics, dynamic hardware/model discovery) built around eight engineering ideas rarely combined in one runtime:
+
+| Rank | Capability | What Makes It Different |
+| :---: | :--- | :--- |
+| **1** | **Loopback-Only Engines + Mutual-Ed25519 QUIC** (`rustmesh-net`) | Every `llama-server`, `ggml-rpc-server`, and worker binds strictly to `127.0.0.1`. All cross-node tensor RPC, OpenAI tunnels, resumable BLAKE3 P2P weight transfers, and signed OTA updates run over pinned TLS 1.3 QUIC (`priority=1` heartbeats, Hub-initiated Reverse-Dial QUIC for NATted cloud nodes). |
+| **2** | **Closed-Form `q*` Bandwidth-Adaptive `CPU + PCIe + GPU` MoE** | Native cross-OS (no WSL2 required) solver that balances hot MoE experts in a WDDM-safe GPU LRU against cold experts co-executed on physical P-cores over Host RAM (`24.3 tok/s` on `80.8 GiB` `DeepSeek-V4-Flash 284B` and `33.9-46.1 tok/s` on `74B` on a single 24 GB RTX 4090). |
+| **3** | **Traffic-Aware Split Planner & 1 GbE Crossover Law** | Weighs live RTT, measured QUIC throughput, VRAM headroom, and GPU memory bandwidth to choose between cooperative multi-node `ggml-rpc` splits (`53.7 tok/s` on `35B`, `51.2 tok/s` on `122B`, `23.0 tok/s` on `26B` across M4+M6 Macs) and Single-Hub `q*` when 1 GbE would become slower than local RAM co-execution. |
+| **4** | **Unified Multi-Slot KV Sharing + Sticky Prefix Affinity** | Pairs `--kv-unified --cache-reuse 0` (`+59.6%` faster 4-slot shared-prefix bursts, `6.5x` lower prompt latency) with a RadixAttention/Preble prefix tree (`98.5%` hit rate) and automatic `q8_0 -> q4_0` KV scaling above `78%` VRAM usage. |
+| **5** | **Autonomous Self-Healing + Optional Local Diagnostic LLM** | Deterministic Rust patrol monitors thermals, stalls, and dropped peers (`1. Observe -> 2. Diagnose -> 3. Gate -> 4. Verify`) with SSH/WinRM/Tailscale/WOL recovery. Opt in to the compact `1.7B Q8_0` diagnostic specialist (`0 MB` idle VRAM, wakes in `~174 ms`, or pin any local GGUF) behind `<telemetry_json>` prompt-injection fencing and a deterministic Rust precondition gate (`100%` execution safety, `88.3-93.3%` `Pass^2`). |
+| **6** | **Co-Tenant GPU Shielding & Schmitt-Trigger Thermal Latches** | Lock-free `<50 us` in-process NVML / ROCm / DRM / Metal telemetry protects active training runs or games on the Hub GPU, enforces thermal cooldown hysteresis latches, and arbitrates multi-project VRAM leases without evicting external workloads. |
+| **7** | **Lock-Minimized Supervisor + Offline Black-Box Flight Recorder** | Lock-minimized worker spawns (`0` Tokio event-loop stalls under load) paired with a non-blocking `<500 ns` rotated JSONL flight recorder across all 7 subsystems. `rustmesh-node telemetry-analyze` diagnoses stalls, drops, and bottlenecks **100% offline**, and Studio pulls peer logs over QUIC in one click. |
+| **8** | **Multi-Engine Supervision, App Updates & Signed Multi-OS OTA** | Orchestrates `llama.cpp`, `Betelgeuse`, `Strata`, `FreeToken`, `Magnitude`, `ik_llama.cpp`, `chonk.cpp`, `MLX`, `vLLM`, and `SGLang` out-of-process with OS zero-orphan guards (`JobObject`, `PR_SET_PDEATHSIG`, `killpg`), speculative speed micro-gates (`< 1.03x`), in-app GitHub Release update checks + SHA-256 staging (`/v1/rustmesh/app/updates`), and Ed25519 + BLAKE3 signed peer OTA rollback. |
+
+```mermaid
+flowchart LR
+    Apps["Coding Agents · OpenAI SDKs · MCP · Native API"] -->|HTTP / SSE / stdio| Hub["rustmesh-daemon (127.0.0.1:11435)"]
+    Studio["rustmesh-studio (Native egui, 60 FPS)"] <-->|WebSocket /v1/rustmesh/ws| Hub
+    Hub --> Sched["Scheduler · Sticky KV · Diagnostics · Flight Recorder"]
+    Sched -->|Loopback| Local["Local Worker (127.0.0.1)"]
+    Sched <-->|"Mutual-Ed25519 QUIC TLS 1.3 (:11436)"| P1["Peer 1 · rustmesh-node (127.0.0.1)"]
+    Sched <-->|"Mutual-Ed25519 QUIC TLS 1.3 (:11436)"| P2["Peer 2 · rustmesh-node (127.0.0.1)"]
+```
+
+---
+
+## Live Benchmarks & Interconnect Reality
+
+Multi-GPU scaling behaves differently depending on workload shape, so we report each mode explicitly:
+
+1. **Aggregate Multi-GPU Scaling (Concurrent Requests / Multi-Agent Fleets):** Scales linearly with each machine you add because every GPU serves independent requests over encrypted QUIC OpenAI tunnels with negligible wire overhead. On our 3-GPU lab (`RTX 4090 + RTX 3090 + RTX 3070M` on `llama.cpp b13633`), simultaneous serving hits **`595.0 combined decode tok/s`** (`224.4` + `130.2` + `240.4 tok/s`, up **`+16.0%`** from `512.7 tok/s` on `b13525`).
+2. **Cooperative Single-Request Splits (Models Bigger Than One GPU):** Pools VRAM across machines over Mutual-Ed25519 QUIC + `ggml-rpc` so a 30-122 GB model fits across smaller GPUs.
+3. **Single-GPU Elastic MoE (`FreeToken q*` + Host RAM / NVMe):** Keeps active experts in VRAM and streams cold experts from DDR5 RAM or read-only Direct-IO NVMe when you only have one GPU or want peer GPUs free for concurrent work.
+
+| Mode & Hardware | Transport / Engine | Model | Measured Live Result |
+| :--- | :--- | :--- | :--- |
+| **3-GPU Simultaneous Pool** (`4090 + 3090 + 3070M`) | Loopback + 1 GbE + Wi-Fi 6 QUIC tunnels (`b13633`) | `Gemma4-26B` + `Gemma4-12B` + `MiniCPM5-2B` | **`595.0 tok/s` peak combined** (`224.4` + `130.2` + `240.4 tok/s`, `+16.0%` vs `b13525`, `0` misroutes) |
+| **2-Machine Cooperative Split** (`4090 + 3090`, 48 GB) | 1 GbE Direct (`0.40 ms` RTT, Mutual-Ed25519 QUIC RPC `b13633`) | `Qwen4-35B-A3B` (`29.8 GB`, exceeds single 24 GB card) | **`62.5 tok/s` avg / `77.7 tok/s` peak decode** (`+16.4%` avg / `+44.6%` peak vs `b13525`) |
+| **2-Machine 122B Hybrid Split** (`4090 + 3090 + 192 GB RAM`) | 1 GbE Direct (`0.56 ms` RTT, static zero-ping-pong tail) | `Ornith-1.5-122B` (`41.5 GB`, 45/49 layers on GPU) | **`51.2 tok/s` decode** / **`47.2 tok/s` prefill** (`+30%` vs 1 GPU) |
+| **2-Mac Apple Silicon Split** (`M4 16 GB + M6 16 GB`) | 1 GbE (`0.82 ms` RTT, BW-matched `58,42` Metal 4 split) | `Gemma-4-26B-A4B` (`16.0 GiB`, exceeds single 16 GB Mac) | **`23.0 tok/s` decode** / **`63.0 tok/s` prefill** (`68%/68%` GPU util) |
+| **Single RTX 4090 + DDR5** (Native FreeToken `q*`) | Loopback `b13633` / `b13525` (no WSL2, 8 P-core co-execution) | `Nemotron-74B` (`36.4 GB`) / `DeepSeek-V4-Flash 284B` (`80.8 GiB`) | **`32.6-46.1 tok/s`** (74B) / **`24.3 tok/s`** (284B, `18.7s` load) |
+| **1M Context Host-RAM KV Spill** (`RTX 4090 + DDR5`) | Loopback `b13633` (`--no-kv-offload`, `q8_0` KV) | `Qwythos-9B` at `1,048,576` tokens | **`33.1 tok/s` decode** / **`311.9 tok/s` prefill** (`+9.2%` vs `b13525`) |
+| **2x RTX 5090 64 GB Split** (Blackwell `sm_120`) | Mutual-Ed25519 QUIC + `ggml-rpc` (`50/50`) | `Llama-3.3-70B Q4_K_M` (`42.5 GB`) | **`32.2 tok/s` decode** / **`483.1 tok/s` prefill** |
+| **Datacenter Single-Node** (`B300 288 GB` / `H200 141 GB`) | Loopback (`b13435`, MoE auto-spec) | `Gemma-4-26B MXFP4` / `Llama-4-Scout 109B` | **`226.5 tok/s`** (26B on H200) / **`113.0 tok/s`** (109B on H200) |
+
+> **Interconnect Bottleneck Callout (1 GbE Ethernet in Our Lab):**
+> Look at the live capture below: splitting `Qwen4-35B-A3B` across our RTX 4090 and RTX 3090 drives **`462.6 Mbit/s` continuous activation traffic** over a `1 GbE` cable (`0.31 ms` RTT). That 1 GbE wire caps cooperative prefill (`~12-32 tok/s` vs `480+ tok/s` local) and makes dynamic per-token remote expert uploads unusable (`1.99 tok/s`, which is why RustMesh forces static zero-ping-pong splits over 1 GbE).
+> **If you run 10 GbE, 25 GbE, 100 GbE RoCEv2, or Thunderbolt 5 RDMA (80 Gbps) hardware, we would love to collaborate** on profiling and accelerating faster interconnects in `rustmesh-net`!
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/studio-pooled-split.png" alt="Live 2-machine Qwen4-35B QUIC RPC split at 53.7 tok/s and 462.6 Mbit/s" />
+      <sub><strong>2-Machine Pooled Split:</strong> 29.8 GB <code>Qwen4-35B-A3B</code> across RTX 4090 + RTX 3090 at <strong>53.70 tok/s</strong> (<code>462.59 Mbit/s</code> live QUIC RPC link).</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/studio-freetoken-74b.png" alt="Live 74B Nemotron FreeToken MoE on single 24 GB RTX 4090 at 33.85 tok/s" />
+      <sub><strong>Single-GPU Elastic MoE:</strong> 36.4 GB <code>Nemotron-74B</code> on 1x RTX 4090 + Host RAM at <strong>33.85 tok/s</strong>, keeping peer GPUs 100% free.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/studio-overview.png" alt="Live 3-GPU simultaneous cluster burst at 180 tok/s decode and 3 in flight" />
+      <sub><strong>3-GPU Live Cluster:</strong> <code>180.01 tok/s</code> live decode, <code>3 in flight</code>, and both encrypted QUIC links streaming live.</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/studio-sentinel.png" alt="Live 3-node Fleet Health Radar with thermal and VRAM indicators" />
+      <sub><strong>Fleet Health Radar &amp; Self-Healing:</strong> Per-GPU temp, watts, RTT, optional 1.7B diagnostic specialist, and 4-stage recovery pipeline.</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>Full 18-GPU / 7-OS ledger, PCI IDs, VBIOS versions &amp; 12-minute 3-cycle soak metrics</strong></summary>
+
+- **18 live-verified physical GPUs across 7 OSes:** `B300 SXM6`, `H200 SXM`, `RTX PRO 6000`, `RTX PRO 4500`, `2x RTX 5090`, `H100 PCIe`, `L40S`, `L4`, `RTX 4090`, `RTX A6000`, `2x A100-SXM4-40GB`, `RTX 3090`, `RTX 3070M`, `Tesla V100`, `Tesla T4`, `Tesla P4`, `Intel UHD 770 Xe-LP Vulkan` (incl. cross-vendor CUDA+Vulkan RPC), and bare-metal `Apple M4` + `Apple M6 (Metal 4)` across Windows 11, Windows Server 2022, Ubuntu 24.04/22.04 (`x86_64` + `ARM64`), Debian 12, Rocky 9 SELinux, and macOS 27.2/27.3.
+- **Continuous 3-cycle multi-GPU soak (`12m 22s`, `7,059` HTTP requests) + `llama.cpp b13633` 8-topology fleet shakeout:** `132/132` soak inference requests (`100%`), `0` misroutes, `24/24` shared-prefix KV cache hits, `0` Tokio stalls (`> 50 ms`), `0` slow control-plane HTTP alerts, `0` peer disconnects, `0` memory leak (`36.6 -> 36.4 MiB` daemon RSS), and full `b13633` verification across single-GPU (`217.7 tok/s`), 3-GPU simultaneous (`595.0 tok/s`), 2-machine wired split (`62.5 avg / 77.7 peak tok/s`), 3-machine mixed Ethernet+Wi-Fi split (`9.11 tok/s`), FreeToken `q*` `74B`/`284B`, `1M` Host-RAM KV (`33.1 tok/s`), OpenAPI 3.1 (`89` paths), MCP (`7` tools), and `1.7B` diagnostic model (`411 ms`).
+- Full hardware ledger: [docs/PROVEN_COMPATIBILITY_MATRIX.md](docs/PROVEN_COMPATIBILITY_MATRIX.md).
+
+</details>
+
+---
+
+## API & MCP Server
+
+RustMesh exposes a drop-in OpenAI-compatible inference gateway, its own **native cluster orchestration REST + WebSocket API** (`90+` endpoints + OpenAPI 3.1.0 schema + Prometheus `/metrics`, protected by optional scoped RBAC tokens), and a **built-in pure-Rust MCP server** (`rustmesh-node mcp-server`) so coding agents can inspect cluster VRAM, plan splits, spawn models, and acquire polite GPU leases directly over stdio JSON-RPC 2.0.
+
+```bash
+# Inspect live OpenAPI 3.1.0 schema or launch the built-in MCP server:
+curl http://127.0.0.1:11435/v1/rustmesh/openapi.json
+./target/release/rustmesh-node mcp-server --url http://127.0.0.1:11435
+```
+
+| Category | Key Endpoints | What You Can Build On Top |
+| :--- | :--- | :--- |
+| **Inference Gateway** | `POST /v1/chat/completions`, `POST /v1/embeddings`, `GET /v1/models` | Coding agents (OpenCode, Codex CLI, Cursor), RAG pipelines, local apps with `x-rustmesh-privacy: local-only` and `x-rustmesh-priority`. |
+| **Real-Time & Schema** | `GET /v1/rustmesh/ws`, `GET /v1/rustmesh/compute-state`, `GET /v1/rustmesh/openapi.json`, `GET /metrics` | Custom dashboards, typed SDK codegen, Grafana/Prometheus alerts ([`deploy/observability`](deploy/observability)), live load balancers. |
+| **Placement & Splits** | `POST /v1/rustmesh/plan/split`, `POST /v1/rustmesh/smart-fit/plan`, `POST /v1/rustmesh/moe/freetoken-plan`, `POST /v1/rustmesh/workers/spawn` | Dynamic model routers, headless CI/eval runners, automated multi-GPU orchestration. |
+| **Polite GPU Leases** | `POST /v1/rustmesh/leases/acquire`, `POST /v1/rustmesh/leases/release`, `POST /v1/rustmesh/yield` | Coordinate PyTorch training, ComfyUI, Blender, or RL jobs with live LLM serving so workloads share GPUs without OOMs. |
+| **Diagnostics & Fleet** | `POST /v1/rustmesh/patrol/run`, `POST /v1/rustmesh/operator/advisor/test`, `POST /v1/rustmesh/models/sync`, `POST /v1/rustmesh/fleet/update`, `POST /v1/rustmesh/telemetry/export-anonymous`, `POST /v1/rustmesh/telemetry/export-bundle` | Automated homelab weight distribution, signed fleet upgrades, self-healing fleet diagnostics, zero-PII community telemetry reports, offline weakness analysis. |
+
+---
+
+## What We Couldn't Test Yet & Join the Build
+
+RustMesh is under active, open development and we warmly welcome contributors, hardware testers, and systems engineers. There are specific interconnects and hardware setups we **do not own in our lab yet**, so we list them upfront:
+
+- **High-speed interconnects (biggest speedup opportunity):** Physical **Thunderbolt 5 RDMA (80 Gbps JACCL)** cables between Apple Silicon Macs, and **10 GbE / 25 GbE / 100 GbE / RoCEv2 / InfiniBand** multi-node links.
+- **AMD & Intel discrete GPUs:** Bare-metal **AMD Radeon RX 7000/9000, AI PRO R9700, Strix Halo/Point UMA, Instinct CDNA** (ROCm/HIP) and discrete **Intel Arc Battlemage (`Pro B60/B65/B70`, `B580`) / Alchemist (`A770`)** (profiled and unit-tested, awaiting bare-metal receipts).
+- **Multi-GPU Linux & broader Apple Silicon tiers:** Multi-card **NVLink / PCIe BAR1 P2P** Linux hosts and **Apple Silicon M1-M3, M5, and Pro/Max/Ultra** rigs (our bare-metal Mac proof so far is `M4` and `M6` base 16 GB).
+- **Ecosystem integrations on the native API:** Thin **Python / TypeScript / Rust SDKs**, polite GPU lease plugins for training/rendering frameworks, and additional MCP orchestration workflows.
+
+### Share Scrubbed Logs (Helps Us Squash Real-World Bugs Fast)
+
+Every telemetry export strips personal identifiers (hostnames, usernames, local paths, and IP addresses) locally before you ever share it, with no telemetry server or phone-home traffic:
+
+```bash
+# 1. Capture hardware, OS, driver, mesh, and inference proof with all PII scrubbed:
+./target/release/rustmesh-node telemetry-bundle --run-inference
+
+# 2. Or export a scrubbed runtime & stability JSON bundle from a live Hub:
+curl -X POST http://127.0.0.1:11435/v1/rustmesh/telemetry/export-anonymous
+
+# 3. Diagnose stalls, drops, and bottlenecks 100% offline anytime:
+./target/release/rustmesh-node telemetry-analyze --hours 24
+```
+
+Drop your scrubbed `public_proof_card.md`, `telemetry-analyze` summary, or hardware results into an issue using [Hardware Tuning](.github/ISSUE_TEMPLATE/hardware_tuning.yml), [Apple Silicon Verification](.github/ISSUE_TEMPLATE/apple_silicon_verification.yml), or [Bug Report](.github/ISSUE_TEMPLATE/bug.yml). Every verified rig is credited in [docs/PROVEN_COMPATIBILITY_MATRIX.md](docs/PROVEN_COMPATIBILITY_MATRIX.md), and PRs are always welcome (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+---
+
+## Workspace Layout
+
+| Crate | Role |
+| :--- | :--- |
+| [`crates/rustmesh-core`](crates/rustmesh-core) | Schedulers (Lyapunov, Preble, Helix, DistServe), Radix KV prefix tree, closed-form `q*` & 3-tier MoE planners, traffic-aware split planner, optional diagnostic model gating, offline black-box flight recorder. |
+| [`crates/rustmesh-hw`](crates/rustmesh-hw) | Per-card multi-GPU telemetry (NVML FFI, ROCm/DRM, Intel `xpu-smi`/DRM, Apple Metal UMA), hybrid P-core detection, zero-orphan OS guards, 14-family auto-tuner. |
+| [`crates/rustmesh-net`](crates/rustmesh-net) | Mutual-Ed25519 QUIC TLS 1.3 transport, loopback RPC/OpenAI tunnels, Reverse-Dial QUIC, resumable BLAKE3 P2P shard sync, signed OTA, peer flight-log pull. |
+| [`crates/rustmesh-daemon`](crates/rustmesh-daemon) | OpenAI-compatible + native orchestration HTTP/WebSocket gateway, OpenAPI 3.1 schema, lock-minimized process supervisor, thermal/co-tenant sentinel, RBAC/audit ledger, `/metrics`. |
+| [`crates/rustmesh-node`](crates/rustmesh-node) | Cross-OS peer daemon, CLI (`doctor`, `tune`, `join`, `moe-plan`, `telemetry-bundle`, `telemetry-analyze`, `bench`, `install`, `repo-audit`), and built-in `mcp-server`. |
+| [`crates/rustmesh-studio`](crates/rustmesh-studio) | Native `~10 MB` 60 FPS `eframe`/`egui` desktop control plane (Windows, Linux X11/Wayland, macOS). |
+| [`crates/rustmesh-tray`](crates/rustmesh-tray) | Cross-OS `~740 KB` system tray & supervised daemon watchdog with crash rollback. |
+
+## Documentation
+
+- [Studio Desktop GUI Manual](docs/STUDIO_GUI_USER_MANUAL.md) · [Quickstart, Tailscale & USB Kit](docs/QUICKSTART.md) · [Model & Diagnostics Setup](docs/MODEL_AND_FIXER_SETUP.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Hardware Tuning Guide](docs/HARDWARE_TUNING_GUIDE.md) · [Proven Compatibility Matrix](docs/PROVEN_COMPATIBILITY_MATRIX.md)
+- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Governance](GOVERNANCE.md) · [DCO](DCO.md) · [Third-Party Notices](NOTICE)
+
+Licensed under the **Apache License 2.0** ([`LICENSE`](LICENSE)).

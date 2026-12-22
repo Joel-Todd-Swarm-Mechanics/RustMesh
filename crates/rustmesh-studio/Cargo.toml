@@ -1,0 +1,26 @@
+[package]
+name = "rustmesh_studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "RustMesh Studio: Native GPU-accelerated pure-Rust desktop application for the heterogeneous compute mesh, live topology, explicit agent deployment, and Autonomous Fleet Operator"
+
+[[bin]]
+name = "rustmesh-studio"
+path = "src/main.rs"
+
+[dependencies]
+blake3 = "1.8"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+egui = "0.31"
+chrono = { version = "0.4.40", features = ["serde"] }
+futures-util = "0.3"
+reqwest = { version = "0.12.15", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+rustmesh_core = { path = "../rustmesh-core" }
+tokio = { version = "1.44.2", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = "0.29"

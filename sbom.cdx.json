@@ -1,0 +1,6089 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "pkg:cargo/ab_glyph@0.2.33",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b197ad61b81eb8cd7e6feaab2e6c3bbca6c3a6f0ab37555c193658a7ff2bffe9"
+        }
+      ],
+      "name": "ab_glyph",
+      "purl": "pkg:cargo/ab_glyph@0.2.33",
+      "type": "library",
+      "version": "0.2.33"
+    },
+    {
+      "bom-ref": "pkg:cargo/ab_glyph_rasterizer@0.1.10",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
+        }
+      ],
+      "name": "ab_glyph_rasterizer",
+      "purl": "pkg:cargo/ab_glyph_rasterizer@0.1.10",
+      "type": "library",
+      "version": "0.1.10"
+    },
+    {
+      "bom-ref": "pkg:cargo/adler2@2.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+        }
+      ],
+      "name": "adler2",
+      "purl": "pkg:cargo/adler2@2.0.1",
+      "type": "library",
+      "version": "2.0.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/ahash@0.8.17",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
+        }
+      ],
+      "name": "ahash",
+      "purl": "pkg:cargo/ahash@0.8.17",
+      "type": "library",
+      "version": "0.8.17"
+    },
+    {
+      "bom-ref": "pkg:cargo/android-activity@0.6.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "39293b3bf2f082f97795562c97b34b3b0838d487ca06675fbb6756db721ffbaa"
+        }
+      ],
+      "name": "android-activity",
+      "purl": "pkg:cargo/android-activity@0.6.2",
+      "type": "library",
+      "version": "0.6.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/android_system_properties@0.1.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
+        }
+      ],
+      "name": "android_system_properties",
+      "purl": "pkg:cargo/android_system_properties@0.1.7",
+      "type": "library",
+      "version": "0.1.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/arboard@3.7.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
+        }
+      ],
+      "name": "arboard",
+      "purl": "pkg:cargo/arboard@3.7.0",
+      "type": "library",
+      "version": "3.7.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/arrayvec@0.7.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+        }
+      ],
+      "name": "arrayvec",
+      "purl": "pkg:cargo/arrayvec@0.7.9",
+      "type": "library",
+      "version": "0.7.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/as-raw-xcb-connection@1.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
+        }
+      ],
+      "name": "as-raw-xcb-connection",
+      "purl": "pkg:cargo/as-raw-xcb-connection@1.0.1",
+      "type": "library",
+      "version": "1.0.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/ash@0.38.0+1.3.281",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f"
+        }
+      ],
+      "name": "ash",
+      "purl": "pkg:cargo/ash@0.38.0+1.3.281",
+      "type": "library",
+      "version": "0.38.0+1.3.281"
+    },
+    {
+      "bom-ref": "pkg:cargo/asn1-rs@0.7.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b7f43a50ac4fdca5df8e885c21b835997f0a1cdee65494a6847694a98652d9d8"
+        }
+      ],
+      "name": "asn1-rs",
+      "purl": "pkg:cargo/asn1-rs@0.7.2",
+      "type": "library",
+      "version": "0.7.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/asn1-rs-derive@0.6.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3109e49b1e4909e9db6515a30c633684d68cdeaa252f215214cb4fa1a5bfee2c"
+        }
+      ],
+      "name": "asn1-rs-derive",
+      "purl": "pkg:cargo/asn1-rs-derive@0.6.0",
+      "type": "library",
+      "version": "0.6.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/asn1-rs-impl@0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7b18050c2cd6fe86c3a76584ef5e0baf286d038cda203eb6223df2cc413565f7"
+        }
+      ],
+      "name": "asn1-rs-impl",
+      "purl": "pkg:cargo/asn1-rs-impl@0.2.0",
+      "type": "library",
+      "version": "0.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/atomic-waker@1.1.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+        }
+      ],
+      "name": "atomic-waker",
+      "purl": "pkg:cargo/atomic-waker@1.1.2",
+      "type": "library",
+      "version": "1.1.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/autocfg@1.5.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+        }
+      ],
+      "name": "autocfg",
+      "purl": "pkg:cargo/autocfg@1.5.2",
+      "type": "library",
+      "version": "1.5.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/aws-lc-rs@1.20.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+        }
+      ],
+      "name": "aws-lc-rs",
+      "purl": "pkg:cargo/aws-lc-rs@1.20.0",
+      "type": "library",
+      "version": "1.20.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/aws-lc-sys@0.48.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+        }
+      ],
+      "name": "aws-lc-sys",
+      "purl": "pkg:cargo/aws-lc-sys@0.48.0",
+      "type": "library",
+      "version": "0.48.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/axum@0.8.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
+        }
+      ],
+      "name": "axum",
+      "purl": "pkg:cargo/axum@0.8.9",
+      "type": "library",
+      "version": "0.8.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/axum-core@0.5.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
+        }
+      ],
+      "name": "axum-core",
+      "purl": "pkg:cargo/axum-core@0.5.6",
+      "type": "library",
+      "version": "0.5.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/base64@0.22.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+        }
+      ],
+      "name": "base64",
+      "purl": "pkg:cargo/base64@0.22.1",
+      "type": "library",
+      "version": "0.22.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/base64@0.23.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+        }
+      ],
+      "name": "base64",
+      "purl": "pkg:cargo/base64@0.23.1",
+      "type": "library",
+      "version": "0.23.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/base64ct@1.8.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
+        }
+      ],
+      "name": "base64ct",
+      "purl": "pkg:cargo/base64ct@1.8.3",
+      "type": "library",
+      "version": "1.8.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/bit-set@0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
+        }
+      ],
+      "name": "bit-set",
+      "purl": "pkg:cargo/bit-set@0.8.0",
+      "type": "library",
+      "version": "0.8.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/bit-vec@0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
+        }
+      ],
+      "name": "bit-vec",
+      "purl": "pkg:cargo/bit-vec@0.8.0",
+      "type": "library",
+      "version": "0.8.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/bit-vec@0.9.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+        }
+      ],
+      "name": "bit-vec",
+      "purl": "pkg:cargo/bit-vec@0.9.1",
+      "type": "library",
+      "version": "0.9.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/bitflags@1.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
+        }
+      ],
+      "name": "bitflags",
+      "purl": "pkg:cargo/bitflags@1.3.2",
+      "type": "library",
+      "version": "1.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/bitflags@2.13.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+        }
+      ],
+      "name": "bitflags",
+      "purl": "pkg:cargo/bitflags@2.13.2",
+      "type": "library",
+      "version": "2.13.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/blake3@1.8.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+        }
+      ],
+      "name": "blake3",
+      "purl": "pkg:cargo/blake3@1.8.9",
+      "type": "library",
+      "version": "1.8.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/block@0.1.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0d8c1fef690941d3e7788d328517591fecc684c084084702d6ff1641e993699a"
+        }
+      ],
+      "name": "block",
+      "purl": "pkg:cargo/block@0.1.6",
+      "type": "library",
+      "version": "0.1.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/block-buffer@0.10.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
+        }
+      ],
+      "name": "block-buffer",
+      "purl": "pkg:cargo/block-buffer@0.10.4",
+      "type": "library",
+      "version": "0.10.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/block2@0.5.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2c132eebf10f5cad5289222520a4a058514204aed6d791f1cf4fe8088b82d15f"
+        }
+      ],
+      "name": "block2",
+      "purl": "pkg:cargo/block2@0.5.1",
+      "type": "library",
+      "version": "0.5.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/bumpalo@3.20.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+        }
+      ],
+      "name": "bumpalo",
+      "purl": "pkg:cargo/bumpalo@3.20.4",
+      "type": "library",
+      "version": "3.20.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/bytemuck@1.25.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+        }
+      ],
+      "name": "bytemuck",
+      "purl": "pkg:cargo/bytemuck@1.25.2",
+      "type": "library",
+      "version": "1.25.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/bytemuck_derive@1.12.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
+        }
+      ],
+      "name": "bytemuck_derive",
+      "purl": "pkg:cargo/bytemuck_derive@1.12.1",
+      "type": "library",
+      "version": "1.12.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/byteorder-lite@0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
+        }
+      ],
+      "name": "byteorder-lite",
+      "purl": "pkg:cargo/byteorder-lite@0.1.0",
+      "type": "library",
+      "version": "0.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/bytes@1.12.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+        }
+      ],
+      "name": "bytes",
+      "purl": "pkg:cargo/bytes@1.12.2",
+      "type": "library",
+      "version": "1.12.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/calloop@0.13.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b99da2f8558ca23c71f4fd15dc57c906239752dd27ff3c00a1d56b685b7cbfec"
+        }
+      ],
+      "name": "calloop",
+      "purl": "pkg:cargo/calloop@0.13.0",
+      "type": "library",
+      "version": "0.13.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/calloop@0.14.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "43b32313e937c8721c9d17ee9bf60699a6402b4b7c2cb6ac1bee0ffcaa4b4e5e"
+        }
+      ],
+      "name": "calloop",
+      "purl": "pkg:cargo/calloop@0.14.5",
+      "type": "library",
+      "version": "0.14.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/calloop-wayland-source@0.3.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "95a66a987056935f7efce4ab5668920b5d0dac4a7c99991a67395f13702ddd20"
+        }
+      ],
+      "name": "calloop-wayland-source",
+      "purl": "pkg:cargo/calloop-wayland-source@0.3.0",
+      "type": "library",
+      "version": "0.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/calloop-wayland-source@0.4.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7a880c6498e560cfad23e5a13ef48fcbc3a30839df17a421c5d265c4d9458e26"
+        }
+      ],
+      "name": "calloop-wayland-source",
+      "purl": "pkg:cargo/calloop-wayland-source@0.4.2",
+      "type": "library",
+      "version": "0.4.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/cc@1.15.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
+        }
+      ],
+      "name": "cc",
+      "purl": "pkg:cargo/cc@1.15.0",
+      "type": "library",
+      "version": "1.15.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/cfg-if@1.0.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+        }
+      ],
+      "name": "cfg-if",
+      "purl": "pkg:cargo/cfg-if@1.0.5",
+      "type": "library",
+      "version": "1.0.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/cfg_aliases@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+        }
+      ],
+      "name": "cfg_aliases",
+      "purl": "pkg:cargo/cfg_aliases@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/cgl@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0ced0551234e87afee12411d535648dd89d2e7f34c78b753395567aff3d447ff"
+        }
+      ],
+      "name": "cgl",
+      "purl": "pkg:cargo/cgl@0.3.2",
+      "type": "library",
+      "version": "0.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/chacha20@0.10.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
+        }
+      ],
+      "name": "chacha20",
+      "purl": "pkg:cargo/chacha20@0.10.2",
+      "type": "library",
+      "version": "0.10.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/chrono@0.4.46",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
+        }
+      ],
+      "name": "chrono",
+      "purl": "pkg:cargo/chrono@0.4.46",
+      "type": "library",
+      "version": "0.4.46"
+    },
+    {
+      "bom-ref": "pkg:cargo/clipboard-win@5.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9b76efc7832e7f5d7c01ab24ca5cd8041a47dd58e2f6054bfb53a815a2b4bf6f"
+        }
+      ],
+      "name": "clipboard-win",
+      "purl": "pkg:cargo/clipboard-win@5.5.0",
+      "type": "library",
+      "version": "5.5.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/cmake@0.1.58",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+        }
+      ],
+      "name": "cmake",
+      "purl": "pkg:cargo/cmake@0.1.58",
+      "type": "library",
+      "version": "0.1.58"
+    },
+    {
+      "bom-ref": "pkg:cargo/codespan-reporting@0.11.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3538270d33cc669650c4b093848450d380def10c331d38c768e34cac80576e6e"
+        }
+      ],
+      "name": "codespan-reporting",
+      "purl": "pkg:cargo/codespan-reporting@0.11.1",
+      "type": "library",
+      "version": "0.11.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/concurrent-queue@2.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
+        }
+      ],
+      "name": "concurrent-queue",
+      "purl": "pkg:cargo/concurrent-queue@2.5.0",
+      "type": "library",
+      "version": "2.5.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/const-oid@0.9.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8"
+        }
+      ],
+      "name": "const-oid",
+      "purl": "pkg:cargo/const-oid@0.9.6",
+      "type": "library",
+      "version": "0.9.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/constant_time_eq@0.6.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+        }
+      ],
+      "name": "constant_time_eq",
+      "purl": "pkg:cargo/constant_time_eq@0.6.2",
+      "type": "library",
+      "version": "0.6.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/core-foundation@0.9.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "91e195e091a93c46f7102ec7818a2aa394e1e1771c3ab4825963fa03e45afb8f"
+        }
+      ],
+      "name": "core-foundation",
+      "purl": "pkg:cargo/core-foundation@0.9.4",
+      "type": "library",
+      "version": "0.9.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/core-foundation-sys@0.8.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+        }
+      ],
+      "name": "core-foundation-sys",
+      "purl": "pkg:cargo/core-foundation-sys@0.8.7",
+      "type": "library",
+      "version": "0.8.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/core-graphics@0.23.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c07782be35f9e1140080c6b96f0d44b739e2278479f64e02fdab4e32dfd8b081"
+        }
+      ],
+      "name": "core-graphics",
+      "purl": "pkg:cargo/core-graphics@0.23.2",
+      "type": "library",
+      "version": "0.23.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/core-graphics-types@0.1.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "45390e6114f68f718cc7a830514a96f903cccd70d02a8f6d9f643ac4ba45afaf"
+        }
+      ],
+      "name": "core-graphics-types",
+      "purl": "pkg:cargo/core-graphics-types@0.1.3",
+      "type": "library",
+      "version": "0.1.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/cpufeatures@0.2.17",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+        }
+      ],
+      "name": "cpufeatures",
+      "purl": "pkg:cargo/cpufeatures@0.2.17",
+      "type": "library",
+      "version": "0.2.17"
+    },
+    {
+      "bom-ref": "pkg:cargo/cpufeatures@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
+        }
+      ],
+      "name": "cpufeatures",
+      "purl": "pkg:cargo/cpufeatures@0.3.2",
+      "type": "library",
+      "version": "0.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/crc32fast@1.5.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+        }
+      ],
+      "name": "crc32fast",
+      "purl": "pkg:cargo/crc32fast@1.5.6",
+      "type": "library",
+      "version": "1.5.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/crossbeam-deque@0.8.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+        }
+      ],
+      "name": "crossbeam-deque",
+      "purl": "pkg:cargo/crossbeam-deque@0.8.8",
+      "type": "library",
+      "version": "0.8.8"
+    },
+    {
+      "bom-ref": "pkg:cargo/crossbeam-epoch@0.9.21",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+        }
+      ],
+      "name": "crossbeam-epoch",
+      "purl": "pkg:cargo/crossbeam-epoch@0.9.21",
+      "type": "library",
+      "version": "0.9.21"
+    },
+    {
+      "bom-ref": "pkg:cargo/crossbeam-utils@0.8.23",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+        }
+      ],
+      "name": "crossbeam-utils",
+      "purl": "pkg:cargo/crossbeam-utils@0.8.23",
+      "type": "library",
+      "version": "0.8.23"
+    },
+    {
+      "bom-ref": "pkg:cargo/crunchy@0.2.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
+        }
+      ],
+      "name": "crunchy",
+      "purl": "pkg:cargo/crunchy@0.2.4",
+      "type": "library",
+      "version": "0.2.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/crypto-common@0.1.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
+        }
+      ],
+      "name": "crypto-common",
+      "purl": "pkg:cargo/crypto-common@0.1.7",
+      "type": "library",
+      "version": "0.1.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/cursor-icon@1.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+        }
+      ],
+      "name": "cursor-icon",
+      "purl": "pkg:cargo/cursor-icon@1.2.0",
+      "type": "library",
+      "version": "1.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/curve25519-dalek@4.1.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2be"
+        }
+      ],
+      "name": "curve25519-dalek",
+      "purl": "pkg:cargo/curve25519-dalek@4.1.3",
+      "type": "library",
+      "version": "4.1.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/curve25519-dalek-derive@0.1.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3"
+        }
+      ],
+      "name": "curve25519-dalek-derive",
+      "purl": "pkg:cargo/curve25519-dalek-derive@0.1.1",
+      "type": "library",
+      "version": "0.1.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/data-encoding@2.11.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+        }
+      ],
+      "name": "data-encoding",
+      "purl": "pkg:cargo/data-encoding@2.11.1",
+      "type": "library",
+      "version": "2.11.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/der@0.7.10",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
+        }
+      ],
+      "name": "der",
+      "purl": "pkg:cargo/der@0.7.10",
+      "type": "library",
+      "version": "0.7.10"
+    },
+    {
+      "bom-ref": "pkg:cargo/der-parser@10.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "07da5016415d5a3c4dd39b11ed26f915f52fc4e0dc197d87908bc916e51bc1a6"
+        }
+      ],
+      "name": "der-parser",
+      "purl": "pkg:cargo/der-parser@10.0.0",
+      "type": "library",
+      "version": "10.0.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/deranged@0.5.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+        }
+      ],
+      "name": "deranged",
+      "purl": "pkg:cargo/deranged@0.5.9",
+      "type": "library",
+      "version": "0.5.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/digest@0.10.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+        }
+      ],
+      "name": "digest",
+      "purl": "pkg:cargo/digest@0.10.7",
+      "type": "library",
+      "version": "0.10.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/dispatch@0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bd0c93bb4b0c6d9b77f4435b0ae98c24d17f1c45b2ff844c6151a07256ca923b"
+        }
+      ],
+      "name": "dispatch",
+      "purl": "pkg:cargo/dispatch@0.2.0",
+      "type": "library",
+      "version": "0.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/dispatch2@0.3.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
+        }
+      ],
+      "name": "dispatch2",
+      "purl": "pkg:cargo/dispatch2@0.3.1",
+      "type": "library",
+      "version": "0.3.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/displaydoc@0.2.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
+        }
+      ],
+      "name": "displaydoc",
+      "purl": "pkg:cargo/displaydoc@0.2.7",
+      "type": "library",
+      "version": "0.2.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/dlib@0.5.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a"
+        }
+      ],
+      "name": "dlib",
+      "purl": "pkg:cargo/dlib@0.5.3",
+      "type": "library",
+      "version": "0.5.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/document-features@0.2.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
+        }
+      ],
+      "name": "document-features",
+      "purl": "pkg:cargo/document-features@0.2.12",
+      "type": "library",
+      "version": "0.2.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/downcast-rs@1.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
+        }
+      ],
+      "name": "downcast-rs",
+      "purl": "pkg:cargo/downcast-rs@1.2.1",
+      "type": "library",
+      "version": "1.2.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/dpi@0.1.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+        }
+      ],
+      "name": "dpi",
+      "purl": "pkg:cargo/dpi@0.1.2",
+      "type": "library",
+      "version": "0.1.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/dunce@1.0.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+        }
+      ],
+      "name": "dunce",
+      "purl": "pkg:cargo/dunce@1.0.5",
+      "type": "library",
+      "version": "1.0.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/ecolor@0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bc4feb366740ded31a004a0e4452fbf84e80ef432ecf8314c485210229672fd1"
+        }
+      ],
+      "name": "ecolor",
+      "purl": "pkg:cargo/ecolor@0.31.1",
+      "type": "library",
+      "version": "0.31.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/ed25519@2.2.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
+        }
+      ],
+      "name": "ed25519",
+      "purl": "pkg:cargo/ed25519@2.2.3",
+      "type": "library",
+      "version": "2.2.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/ed25519-dalek@2.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
+        }
+      ],
+      "name": "ed25519-dalek",
+      "purl": "pkg:cargo/ed25519-dalek@2.2.0",
+      "type": "library",
+      "version": "2.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/eframe@0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d0dfe0859f3fb1bc6424c57d41e10e9093fe938f426b691e42272c2f336d915c"
+        }
+      ],
+      "name": "eframe",
+      "purl": "pkg:cargo/eframe@0.31.1",
+      "type": "library",
+      "version": "0.31.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/egui@0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "25dd34cec49ab55d85ebf70139cb1ccd29c977ef6b6ba4fe85489d6877ee9ef3"
+        }
+      ],
+      "name": "egui",
+      "purl": "pkg:cargo/egui@0.31.1",
+      "type": "library",
+      "version": "0.31.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/egui-wgpu@0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d319dfef570f699b6e9114e235e862a2ddcf75f0d1a061de9e1328d92146d820"
+        }
+      ],
+      "name": "egui-wgpu",
+      "purl": "pkg:cargo/egui-wgpu@0.31.1",
+      "type": "library",
+      "version": "0.31.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/egui-winit@0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7d9dfbb78fe4eb9c3a39ad528b90ee5915c252e77bbab9d4ebc576541ab67e13"
+        }
+      ],
+      "name": "egui-winit",
+      "purl": "pkg:cargo/egui-winit@0.31.1",
+      "type": "library",
+      "version": "0.31.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/egui_glow@0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "910906e3f042ea6d2378ec12a6fd07698e14ddae68aed2d819ffe944a73aab9e"
+        }
+      ],
+      "name": "egui_glow",
+      "purl": "pkg:cargo/egui_glow@0.31.1",
+      "type": "library",
+      "version": "0.31.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/either@1.19.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+        }
+      ],
+      "name": "either",
+      "purl": "pkg:cargo/either@1.19.0",
+      "type": "library",
+      "version": "1.19.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/emath@0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9e4cadcff7a5353ba72b7fea76bf2122b5ebdbc68e8155aa56dfdea90083fe1b"
+        }
+      ],
+      "name": "emath",
+      "purl": "pkg:cargo/emath@0.31.1",
+      "type": "library",
+      "version": "0.31.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/epaint@0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "41fcc0f5a7c613afd2dee5e4b30c3e6acafb8ad6f0edb06068811f708a67c562"
+        }
+      ],
+      "name": "epaint",
+      "purl": "pkg:cargo/epaint@0.31.1",
+      "type": "library",
+      "version": "0.31.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/epaint_default_fonts@0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fc7e7a64c02cf7a5b51e745a9e45f60660a286f151c238b9d397b3e923f5082f"
+        }
+      ],
+      "name": "epaint_default_fonts",
+      "purl": "pkg:cargo/epaint_default_fonts@0.31.1",
+      "type": "library",
+      "version": "0.31.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/equivalent@1.0.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+        }
+      ],
+      "name": "equivalent",
+      "purl": "pkg:cargo/equivalent@1.0.3",
+      "type": "library",
+      "version": "1.0.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/errno@0.3.15",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+        }
+      ],
+      "name": "errno",
+      "purl": "pkg:cargo/errno@0.3.15",
+      "type": "library",
+      "version": "0.3.15"
+    },
+    {
+      "bom-ref": "pkg:cargo/error-code@3.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0b5343afd4a8365a643ac588dab4cf234a190c7f6c88c9f6dd6ffe00837661b7"
+        }
+      ],
+      "name": "error-code",
+      "purl": "pkg:cargo/error-code@3.4.0",
+      "type": "library",
+      "version": "3.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/fax@0.2.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "caf1079563223d5d59d83c85886a56e586cfd5c1a26292e971a0fa266531ac5a"
+        }
+      ],
+      "name": "fax",
+      "purl": "pkg:cargo/fax@0.2.7",
+      "type": "library",
+      "version": "0.2.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/fdeflate@0.3.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
+        }
+      ],
+      "name": "fdeflate",
+      "purl": "pkg:cargo/fdeflate@0.3.7",
+      "type": "library",
+      "version": "0.3.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/fiat-crypto@0.2.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
+        }
+      ],
+      "name": "fiat-crypto",
+      "purl": "pkg:cargo/fiat-crypto@0.2.9",
+      "type": "library",
+      "version": "0.2.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/find-msvc-tools@0.1.18",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
+        }
+      ],
+      "name": "find-msvc-tools",
+      "purl": "pkg:cargo/find-msvc-tools@0.1.18",
+      "type": "library",
+      "version": "0.1.18"
+    },
+    {
+      "bom-ref": "pkg:cargo/flate2@1.1.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+        }
+      ],
+      "name": "flate2",
+      "purl": "pkg:cargo/flate2@1.1.11",
+      "type": "library",
+      "version": "1.1.11"
+    },
+    {
+      "bom-ref": "pkg:cargo/foldhash@0.1.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
+        }
+      ],
+      "name": "foldhash",
+      "purl": "pkg:cargo/foldhash@0.1.5",
+      "type": "library",
+      "version": "0.1.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/foreign-types@0.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d737d9aa519fb7b749cbc3b962edcf310a8dd1f4b67c91c4f83975dbdd17d965"
+        }
+      ],
+      "name": "foreign-types",
+      "purl": "pkg:cargo/foreign-types@0.5.0",
+      "type": "library",
+      "version": "0.5.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/foreign-types-macros@0.2.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ea5190182e6915eb873ddbc16e23b711b6eb1f9c00a0d0a3a91b5f6228475225"
+        }
+      ],
+      "name": "foreign-types-macros",
+      "purl": "pkg:cargo/foreign-types-macros@0.2.4",
+      "type": "library",
+      "version": "0.2.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/foreign-types-shared@0.3.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
+        }
+      ],
+      "name": "foreign-types-shared",
+      "purl": "pkg:cargo/foreign-types-shared@0.3.1",
+      "type": "library",
+      "version": "0.3.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/form_urlencoded@1.2.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+        }
+      ],
+      "name": "form_urlencoded",
+      "purl": "pkg:cargo/form_urlencoded@1.2.3",
+      "type": "library",
+      "version": "1.2.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-channel@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
+        }
+      ],
+      "name": "futures-channel",
+      "purl": "pkg:cargo/futures-channel@0.3.34",
+      "type": "library",
+      "version": "0.3.34"
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-core@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
+        }
+      ],
+      "name": "futures-core",
+      "purl": "pkg:cargo/futures-core@0.3.34",
+      "type": "library",
+      "version": "0.3.34"
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-io@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
+        }
+      ],
+      "name": "futures-io",
+      "purl": "pkg:cargo/futures-io@0.3.34",
+      "type": "library",
+      "version": "0.3.34"
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-macro@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+        }
+      ],
+      "name": "futures-macro",
+      "purl": "pkg:cargo/futures-macro@0.3.34",
+      "type": "library",
+      "version": "0.3.34"
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-sink@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
+        }
+      ],
+      "name": "futures-sink",
+      "purl": "pkg:cargo/futures-sink@0.3.34",
+      "type": "library",
+      "version": "0.3.34"
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-task@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
+        }
+      ],
+      "name": "futures-task",
+      "purl": "pkg:cargo/futures-task@0.3.34",
+      "type": "library",
+      "version": "0.3.34"
+    },
+    {
+      "bom-ref": "pkg:cargo/futures-util@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
+        }
+      ],
+      "name": "futures-util",
+      "purl": "pkg:cargo/futures-util@0.3.34",
+      "type": "library",
+      "version": "0.3.34"
+    },
+    {
+      "bom-ref": "pkg:cargo/generic-array@0.14.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
+        }
+      ],
+      "name": "generic-array",
+      "purl": "pkg:cargo/generic-array@0.14.7",
+      "type": "library",
+      "version": "0.14.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/gethostname@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+        }
+      ],
+      "name": "gethostname",
+      "purl": "pkg:cargo/gethostname@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/getrandom@0.2.17",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
+        }
+      ],
+      "name": "getrandom",
+      "purl": "pkg:cargo/getrandom@0.2.17",
+      "type": "library",
+      "version": "0.2.17"
+    },
+    {
+      "bom-ref": "pkg:cargo/getrandom@0.3.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
+        }
+      ],
+      "name": "getrandom",
+      "purl": "pkg:cargo/getrandom@0.3.4",
+      "type": "library",
+      "version": "0.3.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/getrandom@0.4.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
+        }
+      ],
+      "name": "getrandom",
+      "purl": "pkg:cargo/getrandom@0.4.4",
+      "type": "library",
+      "version": "0.4.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/gl_generator@0.14.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1a95dfc23a2b4a9a2f5ab41d194f8bfda3cabec42af4e39f08c339eb2a0c124d"
+        }
+      ],
+      "name": "gl_generator",
+      "purl": "pkg:cargo/gl_generator@0.14.0",
+      "type": "library",
+      "version": "0.14.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/glow@0.16.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c5e5ea60d70410161c8bf5da3fdfeaa1c72ed2c15f8bbb9d19fe3a4fad085f08"
+        }
+      ],
+      "name": "glow",
+      "purl": "pkg:cargo/glow@0.16.0",
+      "type": "library",
+      "version": "0.16.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/glutin@0.32.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "12124de845cacfebedff80e877bb37b5b75c34c5a4c89e47e1cdd67fb6041325"
+        }
+      ],
+      "name": "glutin",
+      "purl": "pkg:cargo/glutin@0.32.3",
+      "type": "library",
+      "version": "0.32.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/glutin-winit@0.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "85edca7075f8fc728f28cb8fbb111a96c3b89e930574369e3e9c27eb75d3788f"
+        }
+      ],
+      "name": "glutin-winit",
+      "purl": "pkg:cargo/glutin-winit@0.5.0",
+      "type": "library",
+      "version": "0.5.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/glutin_egl_sys@0.7.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4c4680ba6195f424febdc3ba46e7a42a0e58743f2edb115297b86d7f8ecc02d2"
+        }
+      ],
+      "name": "glutin_egl_sys",
+      "purl": "pkg:cargo/glutin_egl_sys@0.7.1",
+      "type": "library",
+      "version": "0.7.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/glutin_glx_sys@0.6.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8a7bb2938045a88b612499fbcba375a77198e01306f52272e692f8c1f3751185"
+        }
+      ],
+      "name": "glutin_glx_sys",
+      "purl": "pkg:cargo/glutin_glx_sys@0.6.1",
+      "type": "library",
+      "version": "0.6.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/glutin_wgl_sys@0.6.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2c4ee00b289aba7a9e5306d57c2d05499b2e5dc427f84ac708bd2c090212cf3e"
+        }
+      ],
+      "name": "glutin_wgl_sys",
+      "purl": "pkg:cargo/glutin_wgl_sys@0.6.1",
+      "type": "library",
+      "version": "0.6.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/gpu-alloc@0.6.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "45cf04b2726f02df5508c6de726acdc90cdf97ac771a9a0ffd8ba10a6e696bf9"
+        }
+      ],
+      "name": "gpu-alloc",
+      "purl": "pkg:cargo/gpu-alloc@0.6.2",
+      "type": "library",
+      "version": "0.6.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/gpu-alloc-types@0.3.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b2bbed164dd10ed526c2e4fe3e721ca4a71c61730e5aafac6844b417b3227058"
+        }
+      ],
+      "name": "gpu-alloc-types",
+      "purl": "pkg:cargo/gpu-alloc-types@0.3.1",
+      "type": "library",
+      "version": "0.3.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/gpu-descriptor@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b89c83349105e3732062a895becfc71a8f921bb71ecbbdd8ff99263e3b53a0ca"
+        }
+      ],
+      "name": "gpu-descriptor",
+      "purl": "pkg:cargo/gpu-descriptor@0.3.2",
+      "type": "library",
+      "version": "0.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/gpu-descriptor-types@0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fdf242682df893b86f33a73828fb09ca4b2d3bb6cc95249707fc684d27484b91"
+        }
+      ],
+      "name": "gpu-descriptor-types",
+      "purl": "pkg:cargo/gpu-descriptor-types@0.2.0",
+      "type": "library",
+      "version": "0.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/half@2.7.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
+        }
+      ],
+      "name": "half",
+      "purl": "pkg:cargo/half@2.7.1",
+      "type": "library",
+      "version": "2.7.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/hashbrown@0.15.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
+        }
+      ],
+      "name": "hashbrown",
+      "purl": "pkg:cargo/hashbrown@0.15.5",
+      "type": "library",
+      "version": "0.15.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/hashbrown@0.17.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+        }
+      ],
+      "name": "hashbrown",
+      "purl": "pkg:cargo/hashbrown@0.17.2",
+      "type": "library",
+      "version": "0.17.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/heck@0.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+        }
+      ],
+      "name": "heck",
+      "purl": "pkg:cargo/heck@0.5.0",
+      "type": "library",
+      "version": "0.5.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/hermit-abi@0.5.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+        }
+      ],
+      "name": "hermit-abi",
+      "purl": "pkg:cargo/hermit-abi@0.5.3",
+      "type": "library",
+      "version": "0.5.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/hex@0.4.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+        }
+      ],
+      "name": "hex",
+      "purl": "pkg:cargo/hex@0.4.3",
+      "type": "library",
+      "version": "0.4.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/hexf-parse@0.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
+        }
+      ],
+      "name": "hexf-parse",
+      "purl": "pkg:cargo/hexf-parse@0.2.1",
+      "type": "library",
+      "version": "0.2.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/http@1.6.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
+        }
+      ],
+      "name": "http",
+      "purl": "pkg:cargo/http@1.6.0",
+      "type": "library",
+      "version": "1.6.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/http-body@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ca2a8f2913ee65f60facd6a5905613afaa448497a0230cc41ce022d93290bc2c"
+        }
+      ],
+      "name": "http-body",
+      "purl": "pkg:cargo/http-body@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/http-body-util@0.1.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
+        }
+      ],
+      "name": "http-body-util",
+      "purl": "pkg:cargo/http-body-util@0.1.5",
+      "type": "library",
+      "version": "0.1.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/httparse@1.10.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
+        }
+      ],
+      "name": "httparse",
+      "purl": "pkg:cargo/httparse@1.10.1",
+      "type": "library",
+      "version": "1.10.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/httpdate@1.0.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
+        }
+      ],
+      "name": "httpdate",
+      "purl": "pkg:cargo/httpdate@1.0.4",
+      "type": "library",
+      "version": "1.0.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/hyper@1.13.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
+        }
+      ],
+      "name": "hyper",
+      "purl": "pkg:cargo/hyper@1.13.1",
+      "type": "library",
+      "version": "1.13.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/hyper-rustls@0.27.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9c0534eaceb2efbacd90cfc1e9263d6b58a94340cafa4f0c3f093181ff5826a1"
+        }
+      ],
+      "name": "hyper-rustls",
+      "purl": "pkg:cargo/hyper-rustls@0.27.11",
+      "type": "library",
+      "version": "0.27.11"
+    },
+    {
+      "bom-ref": "pkg:cargo/hyper-util@0.1.22",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
+        }
+      ],
+      "name": "hyper-util",
+      "purl": "pkg:cargo/hyper-util@0.1.22",
+      "type": "library",
+      "version": "0.1.22"
+    },
+    {
+      "bom-ref": "pkg:cargo/iana-time-zone@0.1.65",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
+        }
+      ],
+      "name": "iana-time-zone",
+      "purl": "pkg:cargo/iana-time-zone@0.1.65",
+      "type": "library",
+      "version": "0.1.65"
+    },
+    {
+      "bom-ref": "pkg:cargo/iana-time-zone-haiku@0.1.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
+        }
+      ],
+      "name": "iana-time-zone-haiku",
+      "purl": "pkg:cargo/iana-time-zone-haiku@0.1.2",
+      "type": "library",
+      "version": "0.1.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_collections@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
+        }
+      ],
+      "name": "icu_collections",
+      "purl": "pkg:cargo/icu_collections@2.4.0",
+      "type": "library",
+      "version": "2.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_locale_core@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
+        }
+      ],
+      "name": "icu_locale_core",
+      "purl": "pkg:cargo/icu_locale_core@2.4.0",
+      "type": "library",
+      "version": "2.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_normalizer@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599"
+        }
+      ],
+      "name": "icu_normalizer",
+      "purl": "pkg:cargo/icu_normalizer@2.4.0",
+      "type": "library",
+      "version": "2.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_normalizer_data@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc"
+        }
+      ],
+      "name": "icu_normalizer_data",
+      "purl": "pkg:cargo/icu_normalizer_data@2.4.0",
+      "type": "library",
+      "version": "2.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_properties@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f"
+        }
+      ],
+      "name": "icu_properties",
+      "purl": "pkg:cargo/icu_properties@2.4.0",
+      "type": "library",
+      "version": "2.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_properties_data@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf"
+        }
+      ],
+      "name": "icu_properties_data",
+      "purl": "pkg:cargo/icu_properties_data@2.4.0",
+      "type": "library",
+      "version": "2.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/icu_provider@2.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
+        }
+      ],
+      "name": "icu_provider",
+      "purl": "pkg:cargo/icu_provider@2.4.0",
+      "type": "library",
+      "version": "2.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/idna@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
+        }
+      ],
+      "name": "idna",
+      "purl": "pkg:cargo/idna@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/idna_adapter@1.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
+        }
+      ],
+      "name": "idna_adapter",
+      "purl": "pkg:cargo/idna_adapter@1.2.2",
+      "type": "library",
+      "version": "1.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/image@0.25.10",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
+        }
+      ],
+      "name": "image",
+      "purl": "pkg:cargo/image@0.25.10",
+      "type": "library",
+      "version": "0.25.10"
+    },
+    {
+      "bom-ref": "pkg:cargo/indexmap@2.15.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
+        }
+      ],
+      "name": "indexmap",
+      "purl": "pkg:cargo/indexmap@2.15.0",
+      "type": "library",
+      "version": "2.15.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/ipnet@2.12.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
+        }
+      ],
+      "name": "ipnet",
+      "purl": "pkg:cargo/ipnet@2.12.3",
+      "type": "library",
+      "version": "2.12.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/itoa@1.0.19",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+        }
+      ],
+      "name": "itoa",
+      "purl": "pkg:cargo/itoa@1.0.19",
+      "type": "library",
+      "version": "1.0.19"
+    },
+    {
+      "bom-ref": "pkg:cargo/jni@0.22.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4248e6ad2d64f22d2571c2797765524dd5b54edb4fa77179bdee2130d85baf34"
+        }
+      ],
+      "name": "jni",
+      "purl": "pkg:cargo/jni@0.22.5",
+      "type": "library",
+      "version": "0.22.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/jni-macros@0.22.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "672258ce91341391d5c8d2cea722d54890592df5f63c388d8316d01814fb38f9"
+        }
+      ],
+      "name": "jni-macros",
+      "purl": "pkg:cargo/jni-macros@0.22.5",
+      "type": "library",
+      "version": "0.22.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/jni-sys@0.3.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "41a652e1f9b6e0275df1f15b32661cf0d4b78d4d87ddec5e0c3c20f097433258"
+        }
+      ],
+      "name": "jni-sys",
+      "purl": "pkg:cargo/jni-sys@0.3.1",
+      "type": "library",
+      "version": "0.3.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/jni-sys@0.4.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c6377a88cb3910bee9b0fa88d4f42e1d2da8e79915598f65fb0c7ee14c878af2"
+        }
+      ],
+      "name": "jni-sys",
+      "purl": "pkg:cargo/jni-sys@0.4.1",
+      "type": "library",
+      "version": "0.4.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/jni-sys-macros@0.4.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
+        }
+      ],
+      "name": "jni-sys-macros",
+      "purl": "pkg:cargo/jni-sys-macros@0.4.1",
+      "type": "library",
+      "version": "0.4.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/jobserver@0.1.36",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
+        }
+      ],
+      "name": "jobserver",
+      "purl": "pkg:cargo/jobserver@0.1.36",
+      "type": "library",
+      "version": "0.1.36"
+    },
+    {
+      "bom-ref": "pkg:cargo/js-sys@0.3.107",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+        }
+      ],
+      "name": "js-sys",
+      "purl": "pkg:cargo/js-sys@0.3.107",
+      "type": "library",
+      "version": "0.3.107"
+    },
+    {
+      "bom-ref": "pkg:cargo/khronos-egl@6.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6aae1df220ece3c0ada96b8153459b67eebe9ae9212258bb0134ae60416fdf76"
+        }
+      ],
+      "name": "khronos-egl",
+      "purl": "pkg:cargo/khronos-egl@6.0.0",
+      "type": "library",
+      "version": "6.0.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/khronos_api@3.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+        }
+      ],
+      "name": "khronos_api",
+      "purl": "pkg:cargo/khronos_api@3.1.0",
+      "type": "library",
+      "version": "3.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/lazy_static@1.5.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+        }
+      ],
+      "name": "lazy_static",
+      "purl": "pkg:cargo/lazy_static@1.5.1",
+      "type": "library",
+      "version": "1.5.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/libc@0.2.192",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+        }
+      ],
+      "name": "libc",
+      "purl": "pkg:cargo/libc@0.2.192",
+      "type": "library",
+      "version": "0.2.192"
+    },
+    {
+      "bom-ref": "pkg:cargo/libloading@0.8.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+        }
+      ],
+      "name": "libloading",
+      "purl": "pkg:cargo/libloading@0.8.9",
+      "type": "library",
+      "version": "0.8.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/libredox@0.1.25",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "61ff90caf6077a803a240f62fdbe88645a890bbca49ef8174c3cb0404362171d"
+        }
+      ],
+      "name": "libredox",
+      "purl": "pkg:cargo/libredox@0.1.25",
+      "type": "library",
+      "version": "0.1.25"
+    },
+    {
+      "bom-ref": "pkg:cargo/linux-raw-sys@0.4.15",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
+        }
+      ],
+      "name": "linux-raw-sys",
+      "purl": "pkg:cargo/linux-raw-sys@0.4.15",
+      "type": "library",
+      "version": "0.4.15"
+    },
+    {
+      "bom-ref": "pkg:cargo/linux-raw-sys@0.12.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+        }
+      ],
+      "name": "linux-raw-sys",
+      "purl": "pkg:cargo/linux-raw-sys@0.12.1",
+      "type": "library",
+      "version": "0.12.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/litemap@0.8.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
+        }
+      ],
+      "name": "litemap",
+      "purl": "pkg:cargo/litemap@0.8.3",
+      "type": "library",
+      "version": "0.8.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/litrs@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
+        }
+      ],
+      "name": "litrs",
+      "purl": "pkg:cargo/litrs@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/lock_api@0.4.14",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+        }
+      ],
+      "name": "lock_api",
+      "purl": "pkg:cargo/lock_api@0.4.14",
+      "type": "library",
+      "version": "0.4.14"
+    },
+    {
+      "bom-ref": "pkg:cargo/log@0.4.35",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+        }
+      ],
+      "name": "log",
+      "purl": "pkg:cargo/log@0.4.35",
+      "type": "library",
+      "version": "0.4.35"
+    },
+    {
+      "bom-ref": "pkg:cargo/lru-slab@0.1.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
+        }
+      ],
+      "name": "lru-slab",
+      "purl": "pkg:cargo/lru-slab@0.1.3",
+      "type": "library",
+      "version": "0.1.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/malloc_buf@0.0.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "62bb907fe88d54d8d9ce32a3cceab4218ed2f6b7d35617cafe9adf84e43919cb"
+        }
+      ],
+      "name": "malloc_buf",
+      "purl": "pkg:cargo/malloc_buf@0.0.6",
+      "type": "library",
+      "version": "0.0.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/matchit@0.8.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
+        }
+      ],
+      "name": "matchit",
+      "purl": "pkg:cargo/matchit@0.8.4",
+      "type": "library",
+      "version": "0.8.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/memchr@2.8.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+        }
+      ],
+      "name": "memchr",
+      "purl": "pkg:cargo/memchr@2.8.4",
+      "type": "library",
+      "version": "2.8.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/memmap2@0.9.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+        }
+      ],
+      "name": "memmap2",
+      "purl": "pkg:cargo/memmap2@0.9.12",
+      "type": "library",
+      "version": "0.9.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/memoffset@0.9.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
+        }
+      ],
+      "name": "memoffset",
+      "purl": "pkg:cargo/memoffset@0.9.1",
+      "type": "library",
+      "version": "0.9.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/metal@0.31.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f569fb946490b5743ad69813cb19629130ce9374034abe31614a36402d18f99e"
+        }
+      ],
+      "name": "metal",
+      "purl": "pkg:cargo/metal@0.31.0",
+      "type": "library",
+      "version": "0.31.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/mime@0.3.18",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+        }
+      ],
+      "name": "mime",
+      "purl": "pkg:cargo/mime@0.3.18",
+      "type": "library",
+      "version": "0.3.18"
+    },
+    {
+      "bom-ref": "pkg:cargo/minimal-lexical@0.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+        }
+      ],
+      "name": "minimal-lexical",
+      "purl": "pkg:cargo/minimal-lexical@0.2.1",
+      "type": "library",
+      "version": "0.2.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/miniz_oxide@0.8.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+        }
+      ],
+      "name": "miniz_oxide",
+      "purl": "pkg:cargo/miniz_oxide@0.8.9",
+      "type": "library",
+      "version": "0.8.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/miniz_oxide@0.9.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+        }
+      ],
+      "name": "miniz_oxide",
+      "purl": "pkg:cargo/miniz_oxide@0.9.1",
+      "type": "library",
+      "version": "0.9.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/mio@1.2.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b"
+        }
+      ],
+      "name": "mio",
+      "purl": "pkg:cargo/mio@1.2.6",
+      "type": "library",
+      "version": "1.2.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/moxcms@0.8.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
+        }
+      ],
+      "name": "moxcms",
+      "purl": "pkg:cargo/moxcms@0.8.2",
+      "type": "library",
+      "version": "0.8.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/naga@24.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e380993072e52eef724eddfcde0ed013b0c023c3f0417336ed041aa9f076994e"
+        }
+      ],
+      "name": "naga",
+      "purl": "pkg:cargo/naga@24.0.0",
+      "type": "library",
+      "version": "24.0.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/ndk@0.9.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c3f42e7bbe13d351b6bead8286a43aac9534b82bd3cc43e47037f012ebfd62d4"
+        }
+      ],
+      "name": "ndk",
+      "purl": "pkg:cargo/ndk@0.9.0",
+      "type": "library",
+      "version": "0.9.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/ndk-context@0.1.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
+        }
+      ],
+      "name": "ndk-context",
+      "purl": "pkg:cargo/ndk-context@0.1.1",
+      "type": "library",
+      "version": "0.1.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/ndk-sys@0.5.0+25.2.9519653",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8c196769dd60fd4f363e11d948139556a344e79d451aeb2fa2fd040738ef7691"
+        }
+      ],
+      "name": "ndk-sys",
+      "purl": "pkg:cargo/ndk-sys@0.5.0+25.2.9519653",
+      "type": "library",
+      "version": "0.5.0+25.2.9519653"
+    },
+    {
+      "bom-ref": "pkg:cargo/ndk-sys@0.6.0+11769913",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
+        }
+      ],
+      "name": "ndk-sys",
+      "purl": "pkg:cargo/ndk-sys@0.6.0+11769913",
+      "type": "library",
+      "version": "0.6.0+11769913"
+    },
+    {
+      "bom-ref": "pkg:cargo/nohash-hasher@0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
+        }
+      ],
+      "name": "nohash-hasher",
+      "purl": "pkg:cargo/nohash-hasher@0.2.0",
+      "type": "library",
+      "version": "0.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/nom@7.1.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
+        }
+      ],
+      "name": "nom",
+      "purl": "pkg:cargo/nom@7.1.3",
+      "type": "library",
+      "version": "7.1.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/ntapi@0.4.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c3b335231dfd352ffb0f8017f3b6027a4917f7df785ea2143d8af2adc66980ae"
+        }
+      ],
+      "name": "ntapi",
+      "purl": "pkg:cargo/ntapi@0.4.3",
+      "type": "library",
+      "version": "0.4.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/num-bigint@0.4.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+        }
+      ],
+      "name": "num-bigint",
+      "purl": "pkg:cargo/num-bigint@0.4.8",
+      "type": "library",
+      "version": "0.4.8"
+    },
+    {
+      "bom-ref": "pkg:cargo/num-conv@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+        }
+      ],
+      "name": "num-conv",
+      "purl": "pkg:cargo/num-conv@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/num-integer@0.1.47",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
+        }
+      ],
+      "name": "num-integer",
+      "purl": "pkg:cargo/num-integer@0.1.47",
+      "type": "library",
+      "version": "0.1.47"
+    },
+    {
+      "bom-ref": "pkg:cargo/num-traits@0.2.19",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
+        }
+      ],
+      "name": "num-traits",
+      "purl": "pkg:cargo/num-traits@0.2.19",
+      "type": "library",
+      "version": "0.2.19"
+    },
+    {
+      "bom-ref": "pkg:cargo/num_enum@0.7.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5d0bca838442ec211fa11de3a8b0e0e8f3a4522575b5c4c06ed722e005036f26"
+        }
+      ],
+      "name": "num_enum",
+      "purl": "pkg:cargo/num_enum@0.7.6",
+      "type": "library",
+      "version": "0.7.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/num_enum_derive@0.7.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8"
+        }
+      ],
+      "name": "num_enum_derive",
+      "purl": "pkg:cargo/num_enum_derive@0.7.6",
+      "type": "library",
+      "version": "0.7.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc@0.2.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "915b1b472bc21c53464d6c8461c9d3af805ba1ef837e1cac254428f4a77177b1"
+        }
+      ],
+      "name": "objc",
+      "purl": "pkg:cargo/objc@0.2.7",
+      "type": "library",
+      "version": "0.2.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc-sys@0.3.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cdb91bdd390c7ce1a8607f35f3ca7151b65afc0ff5ff3b34fa350f7d7c7e4310"
+        }
+      ],
+      "name": "objc-sys",
+      "purl": "pkg:cargo/objc-sys@0.3.5",
+      "type": "library",
+      "version": "0.3.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2@0.5.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "19d5490aaf8f1d7cf7688dfa9b0ce07900e168852c45cd2c03f534dfd27cfd0b"
+        }
+      ],
+      "name": "objc2",
+      "purl": "pkg:cargo/objc2@0.5.3",
+      "type": "library",
+      "version": "0.5.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2@0.6.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "08849bbd4767dfae9457696856ae1c84fe4e0281bbe4a7abff2d0e06fb7981f8"
+        }
+      ],
+      "name": "objc2",
+      "purl": "pkg:cargo/objc2@0.6.5",
+      "type": "library",
+      "version": "0.6.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-app-kit@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e4e89ad9e3d7d297152b17d39ed92cd50ca8063a89a9fa569046d41568891eff"
+        }
+      ],
+      "name": "objc2-app-kit",
+      "purl": "pkg:cargo/objc2-app-kit@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-app-kit@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
+        }
+      ],
+      "name": "objc2-app-kit",
+      "purl": "pkg:cargo/objc2-app-kit@0.3.2",
+      "type": "library",
+      "version": "0.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-cloud-kit@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "74dd3b56391c7a0596a295029734d3c1c5e7e510a4cb30245f8221ccea96b009"
+        }
+      ],
+      "name": "objc2-cloud-kit",
+      "purl": "pkg:cargo/objc2-cloud-kit@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-contacts@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a5ff520e9c33812fd374d8deecef01d4a840e7b41862d849513de77e44aa4889"
+        }
+      ],
+      "name": "objc2-contacts",
+      "purl": "pkg:cargo/objc2-contacts@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-core-data@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "617fbf49e071c178c0b24c080767db52958f716d9eabdf0890523aeae54773ef"
+        }
+      ],
+      "name": "objc2-core-data",
+      "purl": "pkg:cargo/objc2-core-data@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-core-foundation@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
+        }
+      ],
+      "name": "objc2-core-foundation",
+      "purl": "pkg:cargo/objc2-core-foundation@0.3.2",
+      "type": "library",
+      "version": "0.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-core-graphics@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
+        }
+      ],
+      "name": "objc2-core-graphics",
+      "purl": "pkg:cargo/objc2-core-graphics@0.3.2",
+      "type": "library",
+      "version": "0.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-core-image@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "55260963a527c99f1819c4f8e3b47fe04f9650694ef348ffd2227e8196d34c80"
+        }
+      ],
+      "name": "objc2-core-image",
+      "purl": "pkg:cargo/objc2-core-image@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-core-location@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "000cfee34e683244f284252ee206a27953279d370e309649dc3ee317b37e5781"
+        }
+      ],
+      "name": "objc2-core-location",
+      "purl": "pkg:cargo/objc2-core-location@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-encode@4.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ef25abbcd74fb2609453eb695bd2f860d389e457f67dc17cafc8b8cbc89d0c33"
+        }
+      ],
+      "name": "objc2-encode",
+      "purl": "pkg:cargo/objc2-encode@4.1.0",
+      "type": "library",
+      "version": "4.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-foundation@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0ee638a5da3799329310ad4cfa62fbf045d5f56e3ef5ba4149e7452dcf89d5a8"
+        }
+      ],
+      "name": "objc2-foundation",
+      "purl": "pkg:cargo/objc2-foundation@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-foundation@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
+        }
+      ],
+      "name": "objc2-foundation",
+      "purl": "pkg:cargo/objc2-foundation@0.3.2",
+      "type": "library",
+      "version": "0.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-io-surface@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
+        }
+      ],
+      "name": "objc2-io-surface",
+      "purl": "pkg:cargo/objc2-io-surface@0.3.2",
+      "type": "library",
+      "version": "0.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-link-presentation@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a1a1ae721c5e35be65f01a03b6d2ac13a54cb4fa70d8a5da293d7b0020261398"
+        }
+      ],
+      "name": "objc2-link-presentation",
+      "purl": "pkg:cargo/objc2-link-presentation@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-metal@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dd0cba1276f6023976a406a14ffa85e1fdd19df6b0f737b063b95f6c8c7aadd6"
+        }
+      ],
+      "name": "objc2-metal",
+      "purl": "pkg:cargo/objc2-metal@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-quartz-core@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e42bee7bff906b14b167da2bac5efe6b6a07e6f7c0a21a7308d40c960242dc7a"
+        }
+      ],
+      "name": "objc2-quartz-core",
+      "purl": "pkg:cargo/objc2-quartz-core@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-symbols@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0a684efe3dec1b305badae1a28f6555f6ddd3bb2c2267896782858d5a78404dc"
+        }
+      ],
+      "name": "objc2-symbols",
+      "purl": "pkg:cargo/objc2-symbols@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-ui-kit@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b8bb46798b20cd6b91cbd113524c490f1686f4c4e8f49502431415f3512e2b6f"
+        }
+      ],
+      "name": "objc2-ui-kit",
+      "purl": "pkg:cargo/objc2-ui-kit@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-uniform-type-identifiers@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "44fa5f9748dbfe1ca6c0b79ad20725a11eca7c2218bceb4b005cb1be26273bfe"
+        }
+      ],
+      "name": "objc2-uniform-type-identifiers",
+      "purl": "pkg:cargo/objc2-uniform-type-identifiers@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/objc2-user-notifications@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "76cfcbf642358e8689af64cee815d139339f3ed8ad05103ed5eaf73db8d84cb3"
+        }
+      ],
+      "name": "objc2-user-notifications",
+      "purl": "pkg:cargo/objc2-user-notifications@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/oid-registry@0.8.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
+        }
+      ],
+      "name": "oid-registry",
+      "purl": "pkg:cargo/oid-registry@0.8.1",
+      "type": "library",
+      "version": "0.8.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/once_cell@1.21.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+        }
+      ],
+      "name": "once_cell",
+      "purl": "pkg:cargo/once_cell@1.21.4",
+      "type": "library",
+      "version": "1.21.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/orbclient@0.3.55",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5df339f526ea9a60e371768d50efc2f2508c7203290731565d1f7a6f71d21747"
+        }
+      ],
+      "name": "orbclient",
+      "purl": "pkg:cargo/orbclient@0.3.55",
+      "type": "library",
+      "version": "0.3.55"
+    },
+    {
+      "bom-ref": "pkg:cargo/ordered-float@4.6.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7bb71e1b3fa6ca1c61f383464aaf2bb0e2f8e772a1f01d486832464de363b951"
+        }
+      ],
+      "name": "ordered-float",
+      "purl": "pkg:cargo/ordered-float@4.6.0",
+      "type": "library",
+      "version": "4.6.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/owned_ttf_parser@0.25.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9940e65afd456f5d960fb31337ddc19f3ab0d29683527145bde9b68d6a1cf17f"
+        }
+      ],
+      "name": "owned_ttf_parser",
+      "purl": "pkg:cargo/owned_ttf_parser@0.25.3",
+      "type": "library",
+      "version": "0.25.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/parking_lot@0.12.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
+        }
+      ],
+      "name": "parking_lot",
+      "purl": "pkg:cargo/parking_lot@0.12.5",
+      "type": "library",
+      "version": "0.12.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/parking_lot_core@0.9.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
+        }
+      ],
+      "name": "parking_lot_core",
+      "purl": "pkg:cargo/parking_lot_core@0.9.12",
+      "type": "library",
+      "version": "0.9.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/paste@1.0.15",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+        }
+      ],
+      "name": "paste",
+      "purl": "pkg:cargo/paste@1.0.15",
+      "type": "library",
+      "version": "1.0.15"
+    },
+    {
+      "bom-ref": "pkg:cargo/pem@4.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
+        }
+      ],
+      "name": "pem",
+      "purl": "pkg:cargo/pem@4.0.1",
+      "type": "library",
+      "version": "4.0.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/percent-encoding@2.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+        }
+      ],
+      "name": "percent-encoding",
+      "purl": "pkg:cargo/percent-encoding@2.3.2",
+      "type": "library",
+      "version": "2.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/pin-project@1.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9"
+        }
+      ],
+      "name": "pin-project",
+      "purl": "pkg:cargo/pin-project@1.2.0",
+      "type": "library",
+      "version": "1.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/pin-project-internal@1.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
+        }
+      ],
+      "name": "pin-project-internal",
+      "purl": "pkg:cargo/pin-project-internal@1.2.0",
+      "type": "library",
+      "version": "1.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/pin-project-lite@0.2.19",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+        }
+      ],
+      "name": "pin-project-lite",
+      "purl": "pkg:cargo/pin-project-lite@0.2.19",
+      "type": "library",
+      "version": "0.2.19"
+    },
+    {
+      "bom-ref": "pkg:cargo/pkcs8@0.10.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7"
+        }
+      ],
+      "name": "pkcs8",
+      "purl": "pkg:cargo/pkcs8@0.10.2",
+      "type": "library",
+      "version": "0.10.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/pkg-config@0.3.34",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+        }
+      ],
+      "name": "pkg-config",
+      "purl": "pkg:cargo/pkg-config@0.3.34",
+      "type": "library",
+      "version": "0.3.34"
+    },
+    {
+      "bom-ref": "pkg:cargo/plain@0.2.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+        }
+      ],
+      "name": "plain",
+      "purl": "pkg:cargo/plain@0.2.3",
+      "type": "library",
+      "version": "0.2.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/png@0.18.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
+        }
+      ],
+      "name": "png",
+      "purl": "pkg:cargo/png@0.18.1",
+      "type": "library",
+      "version": "0.18.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/polling@3.12.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7ef68681b8567f8908e84dbaf3e0ca8d6200671d9c4b6b791b6ced20341465bb"
+        }
+      ],
+      "name": "polling",
+      "purl": "pkg:cargo/polling@3.12.0",
+      "type": "library",
+      "version": "3.12.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/potential_utf@0.1.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
+        }
+      ],
+      "name": "potential_utf",
+      "purl": "pkg:cargo/potential_utf@0.1.6",
+      "type": "library",
+      "version": "0.1.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/powerfmt@0.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
+        }
+      ],
+      "name": "powerfmt",
+      "purl": "pkg:cargo/powerfmt@0.2.1",
+      "type": "library",
+      "version": "0.2.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/ppv-lite86@0.2.21",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
+        }
+      ],
+      "name": "ppv-lite86",
+      "purl": "pkg:cargo/ppv-lite86@0.2.21",
+      "type": "library",
+      "version": "0.2.21"
+    },
+    {
+      "bom-ref": "pkg:cargo/proc-macro-crate@3.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
+        }
+      ],
+      "name": "proc-macro-crate",
+      "purl": "pkg:cargo/proc-macro-crate@3.5.0",
+      "type": "library",
+      "version": "3.5.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/proc-macro2@1.0.107",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+        }
+      ],
+      "name": "proc-macro2",
+      "purl": "pkg:cargo/proc-macro2@1.0.107",
+      "type": "library",
+      "version": "1.0.107"
+    },
+    {
+      "bom-ref": "pkg:cargo/profiling@1.0.18",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+        }
+      ],
+      "name": "profiling",
+      "purl": "pkg:cargo/profiling@1.0.18",
+      "type": "library",
+      "version": "1.0.18"
+    },
+    {
+      "bom-ref": "pkg:cargo/pxfm@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+        }
+      ],
+      "name": "pxfm",
+      "purl": "pkg:cargo/pxfm@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/quick-error@2.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
+        }
+      ],
+      "name": "quick-error",
+      "purl": "pkg:cargo/quick-error@2.0.1",
+      "type": "library",
+      "version": "2.0.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/quick-xml@0.41.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+        }
+      ],
+      "name": "quick-xml",
+      "purl": "pkg:cargo/quick-xml@0.41.0",
+      "type": "library",
+      "version": "0.41.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/quinn@0.11.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11"
+        }
+      ],
+      "name": "quinn",
+      "purl": "pkg:cargo/quinn@0.11.12",
+      "type": "library",
+      "version": "0.11.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/quinn-proto@0.11.19",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
+        }
+      ],
+      "name": "quinn-proto",
+      "purl": "pkg:cargo/quinn-proto@0.11.19",
+      "type": "library",
+      "version": "0.11.19"
+    },
+    {
+      "bom-ref": "pkg:cargo/quinn-udp@0.5.16",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "af66907df18639dcf4db56ca65490cabc4b27a97dbadd96f2926cca73298f016"
+        }
+      ],
+      "name": "quinn-udp",
+      "purl": "pkg:cargo/quinn-udp@0.5.16",
+      "type": "library",
+      "version": "0.5.16"
+    },
+    {
+      "bom-ref": "pkg:cargo/quote@1.0.47",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
+        }
+      ],
+      "name": "quote",
+      "purl": "pkg:cargo/quote@1.0.47",
+      "type": "library",
+      "version": "1.0.47"
+    },
+    {
+      "bom-ref": "pkg:cargo/r-efi@5.3.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
+        }
+      ],
+      "name": "r-efi",
+      "purl": "pkg:cargo/r-efi@5.3.0",
+      "type": "library",
+      "version": "5.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/r-efi@7.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+        }
+      ],
+      "name": "r-efi",
+      "purl": "pkg:cargo/r-efi@7.2.0",
+      "type": "library",
+      "version": "7.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rand@0.8.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
+        }
+      ],
+      "name": "rand",
+      "purl": "pkg:cargo/rand@0.8.8",
+      "type": "library",
+      "version": "0.8.8"
+    },
+    {
+      "bom-ref": "pkg:cargo/rand@0.9.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
+        }
+      ],
+      "name": "rand",
+      "purl": "pkg:cargo/rand@0.9.5",
+      "type": "library",
+      "version": "0.9.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/rand@0.10.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
+        }
+      ],
+      "name": "rand",
+      "purl": "pkg:cargo/rand@0.10.5",
+      "type": "library",
+      "version": "0.10.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/rand_chacha@0.3.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
+        }
+      ],
+      "name": "rand_chacha",
+      "purl": "pkg:cargo/rand_chacha@0.3.1",
+      "type": "library",
+      "version": "0.3.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/rand_chacha@0.9.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb"
+        }
+      ],
+      "name": "rand_chacha",
+      "purl": "pkg:cargo/rand_chacha@0.9.0",
+      "type": "library",
+      "version": "0.9.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rand_core@0.6.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
+        }
+      ],
+      "name": "rand_core",
+      "purl": "pkg:cargo/rand_core@0.6.4",
+      "type": "library",
+      "version": "0.6.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/rand_core@0.9.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
+        }
+      ],
+      "name": "rand_core",
+      "purl": "pkg:cargo/rand_core@0.9.5",
+      "type": "library",
+      "version": "0.9.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/rand_core@0.10.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+        }
+      ],
+      "name": "rand_core",
+      "purl": "pkg:cargo/rand_core@0.10.1",
+      "type": "library",
+      "version": "0.10.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/rand_pcg@0.10.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
+        }
+      ],
+      "name": "rand_pcg",
+      "purl": "pkg:cargo/rand_pcg@0.10.3",
+      "type": "library",
+      "version": "0.10.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/raw-window-handle@0.6.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
+        }
+      ],
+      "name": "raw-window-handle",
+      "purl": "pkg:cargo/raw-window-handle@0.6.2",
+      "type": "library",
+      "version": "0.6.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/rayon@1.12.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+        }
+      ],
+      "name": "rayon",
+      "purl": "pkg:cargo/rayon@1.12.0",
+      "type": "library",
+      "version": "1.12.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rayon-core@1.13.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+        }
+      ],
+      "name": "rayon-core",
+      "purl": "pkg:cargo/rayon-core@1.13.0",
+      "type": "library",
+      "version": "1.13.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rcgen@0.14.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
+        }
+      ],
+      "name": "rcgen",
+      "purl": "pkg:cargo/rcgen@0.14.12",
+      "type": "library",
+      "version": "0.14.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/redox_syscall@0.4.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4722d768eff46b75989dd134e5c353f0d6296e5aaa3132e776cbdb56be7731aa"
+        }
+      ],
+      "name": "redox_syscall",
+      "purl": "pkg:cargo/redox_syscall@0.4.1",
+      "type": "library",
+      "version": "0.4.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/redox_syscall@0.5.18",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
+        }
+      ],
+      "name": "redox_syscall",
+      "purl": "pkg:cargo/redox_syscall@0.5.18",
+      "type": "library",
+      "version": "0.5.18"
+    },
+    {
+      "bom-ref": "pkg:cargo/redox_syscall@0.9.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
+        }
+      ],
+      "name": "redox_syscall",
+      "purl": "pkg:cargo/redox_syscall@0.9.5",
+      "type": "library",
+      "version": "0.9.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/renderdoc-sys@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+        }
+      ],
+      "name": "renderdoc-sys",
+      "purl": "pkg:cargo/renderdoc-sys@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/reqwest@0.12.28",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
+        }
+      ],
+      "name": "reqwest",
+      "purl": "pkg:cargo/reqwest@0.12.28",
+      "type": "library",
+      "version": "0.12.28"
+    },
+    {
+      "bom-ref": "pkg:cargo/ring@0.17.14",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7"
+        }
+      ],
+      "name": "ring",
+      "purl": "pkg:cargo/ring@0.17.14",
+      "type": "library",
+      "version": "0.17.14"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustc-hash@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
+        }
+      ],
+      "name": "rustc-hash",
+      "purl": "pkg:cargo/rustc-hash@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustc-hash@2.1.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
+        }
+      ],
+      "name": "rustc-hash",
+      "purl": "pkg:cargo/rustc-hash@2.1.5",
+      "type": "library",
+      "version": "2.1.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustc_version@0.4.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
+        }
+      ],
+      "name": "rustc_version",
+      "purl": "pkg:cargo/rustc_version@0.4.1",
+      "type": "library",
+      "version": "0.4.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/rusticata-macros@4.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "faf0c4a6ece9950b9abdb62b1cfcf2a68b3b67a10ba445b3bb85be2a293d0632"
+        }
+      ],
+      "name": "rusticata-macros",
+      "purl": "pkg:cargo/rusticata-macros@4.1.0",
+      "type": "library",
+      "version": "4.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustix@0.38.44",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fdb5bc1ae2baa591800df16c9ca78619bf65c0488b41b96ccec5d11220d8c154"
+        }
+      ],
+      "name": "rustix",
+      "purl": "pkg:cargo/rustix@0.38.44",
+      "type": "library",
+      "version": "0.38.44"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustix@1.1.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
+        }
+      ],
+      "name": "rustix",
+      "purl": "pkg:cargo/rustix@1.1.7",
+      "type": "library",
+      "version": "1.1.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustls@0.23.49",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
+        }
+      ],
+      "name": "rustls",
+      "purl": "pkg:cargo/rustls@0.23.49",
+      "type": "library",
+      "version": "0.23.49"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustls-pki-types@1.16.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb"
+        }
+      ],
+      "name": "rustls-pki-types",
+      "purl": "pkg:cargo/rustls-pki-types@1.16.0",
+      "type": "library",
+      "version": "1.16.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustls-webpki@0.103.17",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
+        }
+      ],
+      "name": "rustls-webpki",
+      "purl": "pkg:cargo/rustls-webpki@0.103.17",
+      "type": "library",
+      "version": "0.103.17"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustmesh_core@2.3.0",
+      "name": "rustmesh_core",
+      "purl": "pkg:cargo/rustmesh_core@2.3.0",
+      "type": "application",
+      "version": "2.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustmesh_daemon@2.3.0",
+      "name": "rustmesh_daemon",
+      "purl": "pkg:cargo/rustmesh_daemon@2.3.0",
+      "type": "application",
+      "version": "2.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustmesh_hw@2.3.0",
+      "name": "rustmesh_hw",
+      "purl": "pkg:cargo/rustmesh_hw@2.3.0",
+      "type": "application",
+      "version": "2.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustmesh_net@2.3.0",
+      "name": "rustmesh_net",
+      "purl": "pkg:cargo/rustmesh_net@2.3.0",
+      "type": "application",
+      "version": "2.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustmesh_node@2.3.0",
+      "name": "rustmesh_node",
+      "purl": "pkg:cargo/rustmesh_node@2.3.0",
+      "type": "application",
+      "version": "2.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustmesh_studio@2.3.0",
+      "name": "rustmesh_studio",
+      "purl": "pkg:cargo/rustmesh_studio@2.3.0",
+      "type": "application",
+      "version": "2.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustmesh_tray@2.3.0",
+      "name": "rustmesh_tray",
+      "purl": "pkg:cargo/rustmesh_tray@2.3.0",
+      "type": "application",
+      "version": "2.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/rustversion@1.0.23",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+        }
+      ],
+      "name": "rustversion",
+      "purl": "pkg:cargo/rustversion@1.0.23",
+      "type": "library",
+      "version": "1.0.23"
+    },
+    {
+      "bom-ref": "pkg:cargo/ryu@1.0.23",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+        }
+      ],
+      "name": "ryu",
+      "purl": "pkg:cargo/ryu@1.0.23",
+      "type": "library",
+      "version": "1.0.23"
+    },
+    {
+      "bom-ref": "pkg:cargo/scoped-tls@1.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
+        }
+      ],
+      "name": "scoped-tls",
+      "purl": "pkg:cargo/scoped-tls@1.0.1",
+      "type": "library",
+      "version": "1.0.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/scopeguard@1.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+        }
+      ],
+      "name": "scopeguard",
+      "purl": "pkg:cargo/scopeguard@1.2.0",
+      "type": "library",
+      "version": "1.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/semver@1.0.28",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+        }
+      ],
+      "name": "semver",
+      "purl": "pkg:cargo/semver@1.0.28",
+      "type": "library",
+      "version": "1.0.28"
+    },
+    {
+      "bom-ref": "pkg:cargo/serde@1.0.230",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
+        }
+      ],
+      "name": "serde",
+      "purl": "pkg:cargo/serde@1.0.230",
+      "type": "library",
+      "version": "1.0.230"
+    },
+    {
+      "bom-ref": "pkg:cargo/serde_core@1.0.230",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
+        }
+      ],
+      "name": "serde_core",
+      "purl": "pkg:cargo/serde_core@1.0.230",
+      "type": "library",
+      "version": "1.0.230"
+    },
+    {
+      "bom-ref": "pkg:cargo/serde_derive@1.0.230",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
+        }
+      ],
+      "name": "serde_derive",
+      "purl": "pkg:cargo/serde_derive@1.0.230",
+      "type": "library",
+      "version": "1.0.230"
+    },
+    {
+      "bom-ref": "pkg:cargo/serde_json@1.0.157",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+        }
+      ],
+      "name": "serde_json",
+      "purl": "pkg:cargo/serde_json@1.0.157",
+      "type": "library",
+      "version": "1.0.157"
+    },
+    {
+      "bom-ref": "pkg:cargo/serde_path_to_error@0.1.20",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+        }
+      ],
+      "name": "serde_path_to_error",
+      "purl": "pkg:cargo/serde_path_to_error@0.1.20",
+      "type": "library",
+      "version": "0.1.20"
+    },
+    {
+      "bom-ref": "pkg:cargo/serde_urlencoded@0.7.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
+        }
+      ],
+      "name": "serde_urlencoded",
+      "purl": "pkg:cargo/serde_urlencoded@0.7.1",
+      "type": "library",
+      "version": "0.7.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/sha1@0.10.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+        }
+      ],
+      "name": "sha1",
+      "purl": "pkg:cargo/sha1@0.10.7",
+      "type": "library",
+      "version": "0.10.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/sha2@0.10.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+        }
+      ],
+      "name": "sha2",
+      "purl": "pkg:cargo/sha2@0.10.9",
+      "type": "library",
+      "version": "0.10.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/shlex@2.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+        }
+      ],
+      "name": "shlex",
+      "purl": "pkg:cargo/shlex@2.0.1",
+      "type": "library",
+      "version": "2.0.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/signal-hook-registry@1.4.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+        }
+      ],
+      "name": "signal-hook-registry",
+      "purl": "pkg:cargo/signal-hook-registry@1.4.9",
+      "type": "library",
+      "version": "1.4.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/signature@2.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "77549399552de45a898a580c1b41d445bf730df867cc44e6c0233bbc4b8329de"
+        }
+      ],
+      "name": "signature",
+      "purl": "pkg:cargo/signature@2.2.0",
+      "type": "library",
+      "version": "2.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/simd-adler32@0.3.10",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+        }
+      ],
+      "name": "simd-adler32",
+      "purl": "pkg:cargo/simd-adler32@0.3.10",
+      "type": "library",
+      "version": "0.3.10"
+    },
+    {
+      "bom-ref": "pkg:cargo/simd_cesu8@1.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "51d61a816cde498a2e06c57cadc42c3f2f149eadcaf9e18ab388d4190d683873"
+        }
+      ],
+      "name": "simd_cesu8",
+      "purl": "pkg:cargo/simd_cesu8@1.2.1",
+      "type": "library",
+      "version": "1.2.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/simdutf8@0.1.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+        }
+      ],
+      "name": "simdutf8",
+      "purl": "pkg:cargo/simdutf8@0.1.5",
+      "type": "library",
+      "version": "0.1.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/slab@0.4.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+        }
+      ],
+      "name": "slab",
+      "purl": "pkg:cargo/slab@0.4.12",
+      "type": "library",
+      "version": "0.4.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/slotmap@1.1.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038"
+        }
+      ],
+      "name": "slotmap",
+      "purl": "pkg:cargo/slotmap@1.1.1",
+      "type": "library",
+      "version": "1.1.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/smallvec@1.16.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+        }
+      ],
+      "name": "smallvec",
+      "purl": "pkg:cargo/smallvec@1.16.7",
+      "type": "library",
+      "version": "1.16.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/smithay-client-toolkit@0.19.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3457dea1f0eb631b4034d61d4d8c32074caa6cd1ab2d59f2327bd8461e2c0016"
+        }
+      ],
+      "name": "smithay-client-toolkit",
+      "purl": "pkg:cargo/smithay-client-toolkit@0.19.2",
+      "type": "library",
+      "version": "0.19.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/smithay-client-toolkit@0.20.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0512da38f5e2b31201a93524adb8d3136276fa4fe4aafab4e1f727a82b534cc0"
+        }
+      ],
+      "name": "smithay-client-toolkit",
+      "purl": "pkg:cargo/smithay-client-toolkit@0.20.0",
+      "type": "library",
+      "version": "0.20.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/smithay-clipboard@0.7.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "71704c03f739f7745053bde45fa203a46c58d25bc5c4efba1d9a60e9dba81226"
+        }
+      ],
+      "name": "smithay-clipboard",
+      "purl": "pkg:cargo/smithay-clipboard@0.7.3",
+      "type": "library",
+      "version": "0.7.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/smol_str@0.2.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
+        }
+      ],
+      "name": "smol_str",
+      "purl": "pkg:cargo/smol_str@0.2.2",
+      "type": "library",
+      "version": "0.2.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/socket2@0.6.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
+        }
+      ],
+      "name": "socket2",
+      "purl": "pkg:cargo/socket2@0.6.7",
+      "type": "library",
+      "version": "0.6.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/spirv@0.3.0+sdk-1.3.268.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eda41003dc44290527a59b13432d4a0379379fa074b70174882adfbdfd917844"
+        }
+      ],
+      "name": "spirv",
+      "purl": "pkg:cargo/spirv@0.3.0+sdk-1.3.268.0",
+      "type": "library",
+      "version": "0.3.0+sdk-1.3.268.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/spki@0.7.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
+        }
+      ],
+      "name": "spki",
+      "purl": "pkg:cargo/spki@0.7.3",
+      "type": "library",
+      "version": "0.7.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/stable_deref_trait@1.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+        }
+      ],
+      "name": "stable_deref_trait",
+      "purl": "pkg:cargo/stable_deref_trait@1.2.1",
+      "type": "library",
+      "version": "1.2.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/static_assertions@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+        }
+      ],
+      "name": "static_assertions",
+      "purl": "pkg:cargo/static_assertions@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/strum@0.26.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8fec0f0aef304996cf250b31b5a10dee7980c85da9d759361292b8bca5a18f06"
+        }
+      ],
+      "name": "strum",
+      "purl": "pkg:cargo/strum@0.26.3",
+      "type": "library",
+      "version": "0.26.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/strum_macros@0.26.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4c6bee85a5a24955dc440386795aa378cd9cf82acd5f764469152d2270e581be"
+        }
+      ],
+      "name": "strum_macros",
+      "purl": "pkg:cargo/strum_macros@0.26.4",
+      "type": "library",
+      "version": "0.26.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/subtle@2.6.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+        }
+      ],
+      "name": "subtle",
+      "purl": "pkg:cargo/subtle@2.6.1",
+      "type": "library",
+      "version": "2.6.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/syn@2.0.119",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
+        }
+      ],
+      "name": "syn",
+      "purl": "pkg:cargo/syn@2.0.119",
+      "type": "library",
+      "version": "2.0.119"
+    },
+    {
+      "bom-ref": "pkg:cargo/syn@3.0.10",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
+        }
+      ],
+      "name": "syn",
+      "purl": "pkg:cargo/syn@3.0.10",
+      "type": "library",
+      "version": "3.0.10"
+    },
+    {
+      "bom-ref": "pkg:cargo/sync_wrapper@1.0.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
+        }
+      ],
+      "name": "sync_wrapper",
+      "purl": "pkg:cargo/sync_wrapper@1.0.3",
+      "type": "library",
+      "version": "1.0.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/synstructure@0.13.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2"
+        }
+      ],
+      "name": "synstructure",
+      "purl": "pkg:cargo/synstructure@0.13.2",
+      "type": "library",
+      "version": "0.13.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/synstructure@0.14.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
+        }
+      ],
+      "name": "synstructure",
+      "purl": "pkg:cargo/synstructure@0.14.0",
+      "type": "library",
+      "version": "0.14.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/sysinfo@0.33.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4fc858248ea01b66f19d8e8a6d55f41deaf91e9d495246fd01368d99935c6c01"
+        }
+      ],
+      "name": "sysinfo",
+      "purl": "pkg:cargo/sysinfo@0.33.1",
+      "type": "library",
+      "version": "0.33.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/termcolor@1.4.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
+        }
+      ],
+      "name": "termcolor",
+      "purl": "pkg:cargo/termcolor@1.4.1",
+      "type": "library",
+      "version": "1.4.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/thiserror@1.0.69",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+        }
+      ],
+      "name": "thiserror",
+      "purl": "pkg:cargo/thiserror@1.0.69",
+      "type": "library",
+      "version": "1.0.69"
+    },
+    {
+      "bom-ref": "pkg:cargo/thiserror@2.0.21",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+        }
+      ],
+      "name": "thiserror",
+      "purl": "pkg:cargo/thiserror@2.0.21",
+      "type": "library",
+      "version": "2.0.21"
+    },
+    {
+      "bom-ref": "pkg:cargo/thiserror-impl@1.0.69",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+        }
+      ],
+      "name": "thiserror-impl",
+      "purl": "pkg:cargo/thiserror-impl@1.0.69",
+      "type": "library",
+      "version": "1.0.69"
+    },
+    {
+      "bom-ref": "pkg:cargo/thiserror-impl@2.0.21",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+        }
+      ],
+      "name": "thiserror-impl",
+      "purl": "pkg:cargo/thiserror-impl@2.0.21",
+      "type": "library",
+      "version": "2.0.21"
+    },
+    {
+      "bom-ref": "pkg:cargo/tiff@0.11.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b63feaf3343d35b6ca4d50483f94843803b0f51634937cc2ec519fc32232bc52"
+        }
+      ],
+      "name": "tiff",
+      "purl": "pkg:cargo/tiff@0.11.3",
+      "type": "library",
+      "version": "0.11.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/time@0.3.55",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
+        }
+      ],
+      "name": "time",
+      "purl": "pkg:cargo/time@0.3.55",
+      "type": "library",
+      "version": "0.3.55"
+    },
+    {
+      "bom-ref": "pkg:cargo/time-core@0.1.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+        }
+      ],
+      "name": "time-core",
+      "purl": "pkg:cargo/time-core@0.1.9",
+      "type": "library",
+      "version": "0.1.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/time-macros@0.2.32",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
+        }
+      ],
+      "name": "time-macros",
+      "purl": "pkg:cargo/time-macros@0.2.32",
+      "type": "library",
+      "version": "0.2.32"
+    },
+    {
+      "bom-ref": "pkg:cargo/tinystr@0.8.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
+        }
+      ],
+      "name": "tinystr",
+      "purl": "pkg:cargo/tinystr@0.8.5",
+      "type": "library",
+      "version": "0.8.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/tinyvec@1.13.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+        }
+      ],
+      "name": "tinyvec",
+      "purl": "pkg:cargo/tinyvec@1.13.3",
+      "type": "library",
+      "version": "1.13.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/tokio@1.55.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+        }
+      ],
+      "name": "tokio",
+      "purl": "pkg:cargo/tokio@1.55.0",
+      "type": "library",
+      "version": "1.55.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/tokio-macros@2.7.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
+        }
+      ],
+      "name": "tokio-macros",
+      "purl": "pkg:cargo/tokio-macros@2.7.2",
+      "type": "library",
+      "version": "2.7.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/tokio-rustls@0.26.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+        }
+      ],
+      "name": "tokio-rustls",
+      "purl": "pkg:cargo/tokio-rustls@0.26.6",
+      "type": "library",
+      "version": "0.26.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/tokio-tungstenite@0.29.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
+        }
+      ],
+      "name": "tokio-tungstenite",
+      "purl": "pkg:cargo/tokio-tungstenite@0.29.0",
+      "type": "library",
+      "version": "0.29.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/tokio-util@0.7.20",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
+        }
+      ],
+      "name": "tokio-util",
+      "purl": "pkg:cargo/tokio-util@0.7.20",
+      "type": "library",
+      "version": "0.7.20"
+    },
+    {
+      "bom-ref": "pkg:cargo/toml_datetime@1.1.3+spec-1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+        }
+      ],
+      "name": "toml_datetime",
+      "purl": "pkg:cargo/toml_datetime@1.1.3+spec-1.1.0",
+      "type": "library",
+      "version": "1.1.3+spec-1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/toml_edit@0.25.22+spec-1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
+        }
+      ],
+      "name": "toml_edit",
+      "purl": "pkg:cargo/toml_edit@0.25.22+spec-1.1.0",
+      "type": "library",
+      "version": "0.25.22+spec-1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/toml_parser@1.1.7+spec-1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+        }
+      ],
+      "name": "toml_parser",
+      "purl": "pkg:cargo/toml_parser@1.1.7+spec-1.1.0",
+      "type": "library",
+      "version": "1.1.7+spec-1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/tower@0.5.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ebe5ef63511595f1344e2d5cfa636d973292adc0eec1f0ad45fae9f0851ab1d4"
+        }
+      ],
+      "name": "tower",
+      "purl": "pkg:cargo/tower@0.5.3",
+      "type": "library",
+      "version": "0.5.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/tower-http@0.6.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
+        }
+      ],
+      "name": "tower-http",
+      "purl": "pkg:cargo/tower-http@0.6.11",
+      "type": "library",
+      "version": "0.6.11"
+    },
+    {
+      "bom-ref": "pkg:cargo/tower-layer@0.3.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "121c2a6cda46980bb0fcd1647ffaf6cd3fc79a013de288782836f6df9c48780e"
+        }
+      ],
+      "name": "tower-layer",
+      "purl": "pkg:cargo/tower-layer@0.3.3",
+      "type": "library",
+      "version": "0.3.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/tower-service@0.3.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
+        }
+      ],
+      "name": "tower-service",
+      "purl": "pkg:cargo/tower-service@0.3.3",
+      "type": "library",
+      "version": "0.3.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/tracing@0.1.45",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
+        }
+      ],
+      "name": "tracing",
+      "purl": "pkg:cargo/tracing@0.1.45",
+      "type": "library",
+      "version": "0.1.45"
+    },
+    {
+      "bom-ref": "pkg:cargo/tracing-core@0.1.37",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
+        }
+      ],
+      "name": "tracing-core",
+      "purl": "pkg:cargo/tracing-core@0.1.37",
+      "type": "library",
+      "version": "0.1.37"
+    },
+    {
+      "bom-ref": "pkg:cargo/try-lock@0.2.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+        }
+      ],
+      "name": "try-lock",
+      "purl": "pkg:cargo/try-lock@0.2.5",
+      "type": "library",
+      "version": "0.2.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/ttf-parser@0.25.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+        }
+      ],
+      "name": "ttf-parser",
+      "purl": "pkg:cargo/ttf-parser@0.25.1",
+      "type": "library",
+      "version": "0.25.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/tungstenite@0.29.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
+        }
+      ],
+      "name": "tungstenite",
+      "purl": "pkg:cargo/tungstenite@0.29.0",
+      "type": "library",
+      "version": "0.29.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/type-map@0.5.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cb30dbbd9036155e74adad6812e9898d03ec374946234fbcebd5dfc7b9187b90"
+        }
+      ],
+      "name": "type-map",
+      "purl": "pkg:cargo/type-map@0.5.1",
+      "type": "library",
+      "version": "0.5.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/typenum@1.20.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+        }
+      ],
+      "name": "typenum",
+      "purl": "pkg:cargo/typenum@1.20.1",
+      "type": "library",
+      "version": "1.20.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/unicode-ident@1.0.27",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+        }
+      ],
+      "name": "unicode-ident",
+      "purl": "pkg:cargo/unicode-ident@1.0.27",
+      "type": "library",
+      "version": "1.0.27"
+    },
+    {
+      "bom-ref": "pkg:cargo/unicode-segmentation@1.14.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
+        }
+      ],
+      "name": "unicode-segmentation",
+      "purl": "pkg:cargo/unicode-segmentation@1.14.0",
+      "type": "library",
+      "version": "1.14.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/unicode-width@0.1.14",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7dd6e30e90baa6f72411720665d41d89b9a3d039dc45b8faea1ddd07f617f6af"
+        }
+      ],
+      "name": "unicode-width",
+      "purl": "pkg:cargo/unicode-width@0.1.14",
+      "type": "library",
+      "version": "0.1.14"
+    },
+    {
+      "bom-ref": "pkg:cargo/unicode-xid@0.2.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
+        }
+      ],
+      "name": "unicode-xid",
+      "purl": "pkg:cargo/unicode-xid@0.2.6",
+      "type": "library",
+      "version": "0.2.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/untrusted@0.9.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+        }
+      ],
+      "name": "untrusted",
+      "purl": "pkg:cargo/untrusted@0.9.0",
+      "type": "library",
+      "version": "0.9.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/url@2.5.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+        }
+      ],
+      "name": "url",
+      "purl": "pkg:cargo/url@2.5.9",
+      "type": "library",
+      "version": "2.5.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/utf8_iter@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0"
+        }
+      ],
+      "name": "utf8_iter",
+      "purl": "pkg:cargo/utf8_iter@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/utf_types@1.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+        }
+      ],
+      "name": "utf_types",
+      "purl": "pkg:cargo/utf_types@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/uuid@1.29.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+        }
+      ],
+      "name": "uuid",
+      "purl": "pkg:cargo/uuid@1.29.3",
+      "type": "library",
+      "version": "1.29.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/version_check@0.9.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+        }
+      ],
+      "name": "version_check",
+      "purl": "pkg:cargo/version_check@0.9.5",
+      "type": "library",
+      "version": "0.9.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/want@0.3.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
+        }
+      ],
+      "name": "want",
+      "purl": "pkg:cargo/want@0.3.2",
+      "type": "library",
+      "version": "0.3.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/wasi@0.11.1+wasi-snapshot-preview1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
+        }
+      ],
+      "name": "wasi",
+      "purl": "pkg:cargo/wasi@0.11.1+wasi-snapshot-preview1",
+      "type": "library",
+      "version": "0.11.1+wasi-snapshot-preview1"
+    },
+    {
+      "bom-ref": "pkg:cargo/wasip2@1.0.4+wasi-0.2.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
+        }
+      ],
+      "name": "wasip2",
+      "purl": "pkg:cargo/wasip2@1.0.4+wasi-0.2.12",
+      "type": "library",
+      "version": "1.0.4+wasi-0.2.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-bindgen@0.2.130",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+        }
+      ],
+      "name": "wasm-bindgen",
+      "purl": "pkg:cargo/wasm-bindgen@0.2.130",
+      "type": "library",
+      "version": "0.2.130"
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-bindgen-futures@0.4.80",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+        }
+      ],
+      "name": "wasm-bindgen-futures",
+      "purl": "pkg:cargo/wasm-bindgen-futures@0.4.80",
+      "type": "library",
+      "version": "0.4.80"
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-bindgen-macro@0.2.130",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+        }
+      ],
+      "name": "wasm-bindgen-macro",
+      "purl": "pkg:cargo/wasm-bindgen-macro@0.2.130",
+      "type": "library",
+      "version": "0.2.130"
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-bindgen-macro-support@0.2.130",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+        }
+      ],
+      "name": "wasm-bindgen-macro-support",
+      "purl": "pkg:cargo/wasm-bindgen-macro-support@0.2.130",
+      "type": "library",
+      "version": "0.2.130"
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-bindgen-shared@0.2.130",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+        }
+      ],
+      "name": "wasm-bindgen-shared",
+      "purl": "pkg:cargo/wasm-bindgen-shared@0.2.130",
+      "type": "library",
+      "version": "0.2.130"
+    },
+    {
+      "bom-ref": "pkg:cargo/wasm-streams@0.4.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "15053d8d85c7eccdbefef60f06769760a563c7f0a9d6902a13d35c7800b0ad65"
+        }
+      ],
+      "name": "wasm-streams",
+      "purl": "pkg:cargo/wasm-streams@0.4.2",
+      "type": "library",
+      "version": "0.4.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-backend@0.3.17",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
+        }
+      ],
+      "name": "wayland-backend",
+      "purl": "pkg:cargo/wayland-backend@0.3.17",
+      "type": "library",
+      "version": "0.3.17"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-client@0.31.15",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e3c36a0f861ad76d0901f2800b46321410d9f73f2ea88aac0650d86c32688073"
+        }
+      ],
+      "name": "wayland-client",
+      "purl": "pkg:cargo/wayland-client@0.31.15",
+      "type": "library",
+      "version": "0.31.15"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-csd-frame@0.3.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "625c5029dbd43d25e6aa9615e88b829a5cad13b2819c4ae129fdbb7c31ab4c7e"
+        }
+      ],
+      "name": "wayland-csd-frame",
+      "purl": "pkg:cargo/wayland-csd-frame@0.3.0",
+      "type": "library",
+      "version": "0.3.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-cursor@0.31.14",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4a52d18780be9b1314328a3de5f930b73d2200112e3849ca6cb11822793fb34d"
+        }
+      ],
+      "name": "wayland-cursor",
+      "purl": "pkg:cargo/wayland-cursor@0.31.14",
+      "type": "library",
+      "version": "0.31.14"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-protocols@0.32.13",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "23d0c813de3daa2ed6520af85a3bd49b0e722a3078506899aa9686fea58dc4b6"
+        }
+      ],
+      "name": "wayland-protocols",
+      "purl": "pkg:cargo/wayland-protocols@0.32.13",
+      "type": "library",
+      "version": "0.32.13"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-protocols-experimental@20250721.0.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "40a1f863128dcaaec790d7b4b396cc9b9a7a079e878e18c47e6c2d2c5a8dcbb1"
+        }
+      ],
+      "name": "wayland-protocols-experimental",
+      "purl": "pkg:cargo/wayland-protocols-experimental@20250721.0.1",
+      "type": "library",
+      "version": "20250721.0.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-protocols-misc@0.3.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6e9567599ef23e09b8dad6e429e5738d4509dfc46b3b21f32841a304d16b29c8"
+        }
+      ],
+      "name": "wayland-protocols-misc",
+      "purl": "pkg:cargo/wayland-protocols-misc@0.3.12",
+      "type": "library",
+      "version": "0.3.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-protocols-plasma@0.3.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91"
+        }
+      ],
+      "name": "wayland-protocols-plasma",
+      "purl": "pkg:cargo/wayland-protocols-plasma@0.3.12",
+      "type": "library",
+      "version": "0.3.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-protocols-wlr@0.3.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eb04e52f7836d7c7976c78ca0250d61e33873c34156a2a1fc9474828ec268234"
+        }
+      ],
+      "name": "wayland-protocols-wlr",
+      "purl": "pkg:cargo/wayland-protocols-wlr@0.3.12",
+      "type": "library",
+      "version": "0.3.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-scanner@0.31.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0"
+        }
+      ],
+      "name": "wayland-scanner",
+      "purl": "pkg:cargo/wayland-scanner@0.31.11",
+      "type": "library",
+      "version": "0.31.11"
+    },
+    {
+      "bom-ref": "pkg:cargo/wayland-sys@0.31.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d8eab23fefc9e41f8e841df4a9c707e8a8c4ed26e944ef69297184de2785e3be"
+        }
+      ],
+      "name": "wayland-sys",
+      "purl": "pkg:cargo/wayland-sys@0.31.11",
+      "type": "library",
+      "version": "0.31.11"
+    },
+    {
+      "bom-ref": "pkg:cargo/web-sys@0.3.107",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+        }
+      ],
+      "name": "web-sys",
+      "purl": "pkg:cargo/web-sys@0.3.107",
+      "type": "library",
+      "version": "0.3.107"
+    },
+    {
+      "bom-ref": "pkg:cargo/web-time@1.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
+        }
+      ],
+      "name": "web-time",
+      "purl": "pkg:cargo/web-time@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/webbrowser@1.2.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "13b31216ad837f3f4062538be333d8431d37c11832ef86924a3d0ad50defdc2f"
+        }
+      ],
+      "name": "webbrowser",
+      "purl": "pkg:cargo/webbrowser@1.2.8",
+      "type": "library",
+      "version": "1.2.8"
+    },
+    {
+      "bom-ref": "pkg:cargo/webpki-roots@1.0.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
+        }
+      ],
+      "name": "webpki-roots",
+      "purl": "pkg:cargo/webpki-roots@1.0.12",
+      "type": "library",
+      "version": "1.0.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/weezl@0.1.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
+        }
+      ],
+      "name": "weezl",
+      "purl": "pkg:cargo/weezl@0.1.12",
+      "type": "library",
+      "version": "0.1.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/wgpu@24.0.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6b0b3436f0729f6cdf2e6e9201f3d39dc95813fad61d826c1ed07918b4539353"
+        }
+      ],
+      "name": "wgpu",
+      "purl": "pkg:cargo/wgpu@24.0.5",
+      "type": "library",
+      "version": "24.0.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/wgpu-core@24.0.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7f0aa306497a238d169b9dc70659105b4a096859a34894544ca81719242e1499"
+        }
+      ],
+      "name": "wgpu-core",
+      "purl": "pkg:cargo/wgpu-core@24.0.5",
+      "type": "library",
+      "version": "24.0.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/wgpu-hal@24.0.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f112f464674ca69f3533248508ee30cb84c67cf06c25ff6800685f5e0294e259"
+        }
+      ],
+      "name": "wgpu-hal",
+      "purl": "pkg:cargo/wgpu-hal@24.0.4",
+      "type": "library",
+      "version": "24.0.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/wgpu-types@24.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "50ac044c0e76c03a0378e7786ac505d010a873665e2d51383dcff8dd227dc69c"
+        }
+      ],
+      "name": "wgpu-types",
+      "purl": "pkg:cargo/wgpu-types@24.0.0",
+      "type": "library",
+      "version": "24.0.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/winapi@0.3.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
+        }
+      ],
+      "name": "winapi",
+      "purl": "pkg:cargo/winapi@0.3.9",
+      "type": "library",
+      "version": "0.3.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/winapi-i686-pc-windows-gnu@0.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
+        }
+      ],
+      "name": "winapi-i686-pc-windows-gnu",
+      "purl": "pkg:cargo/winapi-i686-pc-windows-gnu@0.4.0",
+      "type": "library",
+      "version": "0.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/winapi-util@0.1.11",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+        }
+      ],
+      "name": "winapi-util",
+      "purl": "pkg:cargo/winapi-util@0.1.11",
+      "type": "library",
+      "version": "0.1.11"
+    },
+    {
+      "bom-ref": "pkg:cargo/winapi-x86_64-pc-windows-gnu@0.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
+        }
+      ],
+      "name": "winapi-x86_64-pc-windows-gnu",
+      "purl": "pkg:cargo/winapi-x86_64-pc-windows-gnu@0.4.0",
+      "type": "library",
+      "version": "0.4.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows@0.57.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "12342cb4d8e3b046f3d80effd474a7a02447231330ef77d71daa6fbc40681143"
+        }
+      ],
+      "name": "windows",
+      "purl": "pkg:cargo/windows@0.57.0",
+      "type": "library",
+      "version": "0.57.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows@0.58.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dd04d41d93c4992d421894c18c8b43496aa748dd4c081bac0dc93eb0489272b6"
+        }
+      ],
+      "name": "windows",
+      "purl": "pkg:cargo/windows@0.58.0",
+      "type": "library",
+      "version": "0.58.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-core@0.57.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d2ed2439a290666cd67ecce2b0ffaad89c2a56b976b736e6ece670297897832d"
+        }
+      ],
+      "name": "windows-core",
+      "purl": "pkg:cargo/windows-core@0.57.0",
+      "type": "library",
+      "version": "0.57.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-core@0.58.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6ba6d44ec8c2591c134257ce647b7ea6b20335bf6379a27dac5f1641fcf59f99"
+        }
+      ],
+      "name": "windows-core",
+      "purl": "pkg:cargo/windows-core@0.58.0",
+      "type": "library",
+      "version": "0.58.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-core@0.62.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+        }
+      ],
+      "name": "windows-core",
+      "purl": "pkg:cargo/windows-core@0.62.2",
+      "type": "library",
+      "version": "0.62.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-implement@0.57.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9107ddc059d5b6fbfbffdfa7a7fe3e22a226def0b2608f72e9d552763d3e1ad7"
+        }
+      ],
+      "name": "windows-implement",
+      "purl": "pkg:cargo/windows-implement@0.57.0",
+      "type": "library",
+      "version": "0.57.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-implement@0.58.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2bbd5b46c938e506ecbce286b6628a02171d56153ba733b6c741fc627ec9579b"
+        }
+      ],
+      "name": "windows-implement",
+      "purl": "pkg:cargo/windows-implement@0.58.0",
+      "type": "library",
+      "version": "0.58.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-implement@0.60.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
+        }
+      ],
+      "name": "windows-implement",
+      "purl": "pkg:cargo/windows-implement@0.60.2",
+      "type": "library",
+      "version": "0.60.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-interface@0.57.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "29bee4b38ea3cde66011baa44dba677c432a78593e202392d1e9070cf2a7fca7"
+        }
+      ],
+      "name": "windows-interface",
+      "purl": "pkg:cargo/windows-interface@0.57.0",
+      "type": "library",
+      "version": "0.57.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-interface@0.58.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "053c4c462dc91d3b1504c6fe5a726dd15e216ba718e84a0e46a88fbe5ded3515"
+        }
+      ],
+      "name": "windows-interface",
+      "purl": "pkg:cargo/windows-interface@0.58.0",
+      "type": "library",
+      "version": "0.58.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-interface@0.59.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
+        }
+      ],
+      "name": "windows-interface",
+      "purl": "pkg:cargo/windows-interface@0.59.3",
+      "type": "library",
+      "version": "0.59.3"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-link@0.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+        }
+      ],
+      "name": "windows-link",
+      "purl": "pkg:cargo/windows-link@0.2.1",
+      "type": "library",
+      "version": "0.2.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-link@0.100.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
+        }
+      ],
+      "name": "windows-link",
+      "purl": "pkg:cargo/windows-link@0.100.0",
+      "type": "library",
+      "version": "0.100.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-link@0.101.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+        }
+      ],
+      "name": "windows-link",
+      "purl": "pkg:cargo/windows-link@0.101.0",
+      "type": "library",
+      "version": "0.101.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-result@0.1.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5e383302e8ec8515204254685643de10811af0ed97ea37210dc26fb0032647f8"
+        }
+      ],
+      "name": "windows-result",
+      "purl": "pkg:cargo/windows-result@0.1.2",
+      "type": "library",
+      "version": "0.1.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-result@0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1d1043d8214f791817bab27572aaa8af63732e11bf84aa21a45a78d6c317ae0e"
+        }
+      ],
+      "name": "windows-result",
+      "purl": "pkg:cargo/windows-result@0.2.0",
+      "type": "library",
+      "version": "0.2.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-result@0.4.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+        }
+      ],
+      "name": "windows-result",
+      "purl": "pkg:cargo/windows-result@0.4.1",
+      "type": "library",
+      "version": "0.4.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-strings@0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4cd9b125c486025df0eabcb585e62173c6c9eddcec5d117d3b6e8c30e2ee4d10"
+        }
+      ],
+      "name": "windows-strings",
+      "purl": "pkg:cargo/windows-strings@0.1.0",
+      "type": "library",
+      "version": "0.1.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-strings@0.5.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+        }
+      ],
+      "name": "windows-strings",
+      "purl": "pkg:cargo/windows-strings@0.5.1",
+      "type": "library",
+      "version": "0.5.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-sys@0.52.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
+        }
+      ],
+      "name": "windows-sys",
+      "purl": "pkg:cargo/windows-sys@0.52.0",
+      "type": "library",
+      "version": "0.52.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-sys@0.59.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
+        }
+      ],
+      "name": "windows-sys",
+      "purl": "pkg:cargo/windows-sys@0.59.0",
+      "type": "library",
+      "version": "0.59.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-sys@0.61.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+        }
+      ],
+      "name": "windows-sys",
+      "purl": "pkg:cargo/windows-sys@0.61.2",
+      "type": "library",
+      "version": "0.61.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-sys@0.101.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+        }
+      ],
+      "name": "windows-sys",
+      "purl": "pkg:cargo/windows-sys@0.101.0",
+      "type": "library",
+      "version": "0.101.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows-targets@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973"
+        }
+      ],
+      "name": "windows-targets",
+      "purl": "pkg:cargo/windows-targets@0.52.6",
+      "type": "library",
+      "version": "0.52.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_aarch64_gnullvm@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
+        }
+      ],
+      "name": "windows_aarch64_gnullvm",
+      "purl": "pkg:cargo/windows_aarch64_gnullvm@0.52.6",
+      "type": "library",
+      "version": "0.52.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_aarch64_msvc@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
+        }
+      ],
+      "name": "windows_aarch64_msvc",
+      "purl": "pkg:cargo/windows_aarch64_msvc@0.52.6",
+      "type": "library",
+      "version": "0.52.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_i686_gnu@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b"
+        }
+      ],
+      "name": "windows_i686_gnu",
+      "purl": "pkg:cargo/windows_i686_gnu@0.52.6",
+      "type": "library",
+      "version": "0.52.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_i686_gnullvm@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66"
+        }
+      ],
+      "name": "windows_i686_gnullvm",
+      "purl": "pkg:cargo/windows_i686_gnullvm@0.52.6",
+      "type": "library",
+      "version": "0.52.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_i686_msvc@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
+        }
+      ],
+      "name": "windows_i686_msvc",
+      "purl": "pkg:cargo/windows_i686_msvc@0.52.6",
+      "type": "library",
+      "version": "0.52.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_x86_64_gnu@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78"
+        }
+      ],
+      "name": "windows_x86_64_gnu",
+      "purl": "pkg:cargo/windows_x86_64_gnu@0.52.6",
+      "type": "library",
+      "version": "0.52.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_x86_64_gnullvm@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
+        }
+      ],
+      "name": "windows_x86_64_gnullvm",
+      "purl": "pkg:cargo/windows_x86_64_gnullvm@0.52.6",
+      "type": "library",
+      "version": "0.52.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/windows_x86_64_msvc@0.52.6",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+        }
+      ],
+      "name": "windows_x86_64_msvc",
+      "purl": "pkg:cargo/windows_x86_64_msvc@0.52.6",
+      "type": "library",
+      "version": "0.52.6"
+    },
+    {
+      "bom-ref": "pkg:cargo/winit@0.30.13",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d"
+        }
+      ],
+      "name": "winit",
+      "purl": "pkg:cargo/winit@0.30.13",
+      "type": "library",
+      "version": "0.30.13"
+    },
+    {
+      "bom-ref": "pkg:cargo/winnow@1.0.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+        }
+      ],
+      "name": "winnow",
+      "purl": "pkg:cargo/winnow@1.0.5",
+      "type": "library",
+      "version": "1.0.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/wit-bindgen@0.57.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+        }
+      ],
+      "name": "wit-bindgen",
+      "purl": "pkg:cargo/wit-bindgen@0.57.1",
+      "type": "library",
+      "version": "0.57.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/writeable@0.6.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+        }
+      ],
+      "name": "writeable",
+      "purl": "pkg:cargo/writeable@0.6.4",
+      "type": "library",
+      "version": "0.6.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/x11-dl@2.21.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "38735924fedd5314a6e548792904ed8c6de6636285cb9fec04d5b1db85c1516f"
+        }
+      ],
+      "name": "x11-dl",
+      "purl": "pkg:cargo/x11-dl@2.21.0",
+      "type": "library",
+      "version": "2.21.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/x11rb@0.13.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
+        }
+      ],
+      "name": "x11rb",
+      "purl": "pkg:cargo/x11rb@0.13.2",
+      "type": "library",
+      "version": "0.13.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/x11rb-protocol@0.13.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+        }
+      ],
+      "name": "x11rb-protocol",
+      "purl": "pkg:cargo/x11rb-protocol@0.13.2",
+      "type": "library",
+      "version": "0.13.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/x509-parser@0.18.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
+        }
+      ],
+      "name": "x509-parser",
+      "purl": "pkg:cargo/x509-parser@0.18.1",
+      "type": "library",
+      "version": "0.18.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/xcursor@0.3.12",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
+        }
+      ],
+      "name": "xcursor",
+      "purl": "pkg:cargo/xcursor@0.3.12",
+      "type": "library",
+      "version": "0.3.12"
+    },
+    {
+      "bom-ref": "pkg:cargo/xkbcommon-dl@0.4.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d039de8032a9a8856a6be89cea3e5d12fdd82306ab7c94d74e6deab2460651c5"
+        }
+      ],
+      "name": "xkbcommon-dl",
+      "purl": "pkg:cargo/xkbcommon-dl@0.4.2",
+      "type": "library",
+      "version": "0.4.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/xkeysym@0.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
+        }
+      ],
+      "name": "xkeysym",
+      "purl": "pkg:cargo/xkeysym@0.2.1",
+      "type": "library",
+      "version": "0.2.1"
+    },
+    {
+      "bom-ref": "pkg:cargo/xml-rs@0.8.29",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+        }
+      ],
+      "name": "xml-rs",
+      "purl": "pkg:cargo/xml-rs@0.8.29",
+      "type": "library",
+      "version": "0.8.29"
+    },
+    {
+      "bom-ref": "pkg:cargo/yasna@0.6.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
+        }
+      ],
+      "name": "yasna",
+      "purl": "pkg:cargo/yasna@0.6.0",
+      "type": "library",
+      "version": "0.6.0"
+    },
+    {
+      "bom-ref": "pkg:cargo/yoke@0.8.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3"
+        }
+      ],
+      "name": "yoke",
+      "purl": "pkg:cargo/yoke@0.8.4",
+      "type": "library",
+      "version": "0.8.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/yoke-derive@0.8.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
+        }
+      ],
+      "name": "yoke-derive",
+      "purl": "pkg:cargo/yoke-derive@0.8.4",
+      "type": "library",
+      "version": "0.8.4"
+    },
+    {
+      "bom-ref": "pkg:cargo/zerocopy@0.8.66",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
+        }
+      ],
+      "name": "zerocopy",
+      "purl": "pkg:cargo/zerocopy@0.8.66",
+      "type": "library",
+      "version": "0.8.66"
+    },
+    {
+      "bom-ref": "pkg:cargo/zerocopy-derive@0.8.66",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
+        }
+      ],
+      "name": "zerocopy-derive",
+      "purl": "pkg:cargo/zerocopy-derive@0.8.66",
+      "type": "library",
+      "version": "0.8.66"
+    },
+    {
+      "bom-ref": "pkg:cargo/zerofrom@0.1.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272"
+        }
+      ],
+      "name": "zerofrom",
+      "purl": "pkg:cargo/zerofrom@0.1.8",
+      "type": "library",
+      "version": "0.1.8"
+    },
+    {
+      "bom-ref": "pkg:cargo/zerofrom-derive@0.1.8",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
+        }
+      ],
+      "name": "zerofrom-derive",
+      "purl": "pkg:cargo/zerofrom-derive@0.1.8",
+      "type": "library",
+      "version": "0.1.8"
+    },
+    {
+      "bom-ref": "pkg:cargo/zeroize@1.9.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+        }
+      ],
+      "name": "zeroize",
+      "purl": "pkg:cargo/zeroize@1.9.2",
+      "type": "library",
+      "version": "1.9.2"
+    },
+    {
+      "bom-ref": "pkg:cargo/zerotrie@0.2.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f"
+        }
+      ],
+      "name": "zerotrie",
+      "purl": "pkg:cargo/zerotrie@0.2.5",
+      "type": "library",
+      "version": "0.2.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/zerovec@0.11.9",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
+        }
+      ],
+      "name": "zerovec",
+      "purl": "pkg:cargo/zerovec@0.11.9",
+      "type": "library",
+      "version": "0.11.9"
+    },
+    {
+      "bom-ref": "pkg:cargo/zerovec-derive@0.11.7",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
+        }
+      ],
+      "name": "zerovec-derive",
+      "purl": "pkg:cargo/zerovec-derive@0.11.7",
+      "type": "library",
+      "version": "0.11.7"
+    },
+    {
+      "bom-ref": "pkg:cargo/zlib-rs@0.6.10",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
+        }
+      ],
+      "name": "zlib-rs",
+      "purl": "pkg:cargo/zlib-rs@0.6.10",
+      "type": "library",
+      "version": "0.6.10"
+    },
+    {
+      "bom-ref": "pkg:cargo/zmij@1.0.23",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+        }
+      ],
+      "name": "zmij",
+      "purl": "pkg:cargo/zmij@1.0.23",
+      "type": "library",
+      "version": "1.0.23"
+    },
+    {
+      "bom-ref": "pkg:cargo/zune-core@0.5.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+        }
+      ],
+      "name": "zune-core",
+      "purl": "pkg:cargo/zune-core@0.5.5",
+      "type": "library",
+      "version": "0.5.5"
+    },
+    {
+      "bom-ref": "pkg:cargo/zune-jpeg@0.5.17",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+        }
+      ],
+      "name": "zune-jpeg",
+      "purl": "pkg:cargo/zune-jpeg@0.5.17",
+      "type": "library",
+      "version": "0.5.17"
+    }
+  ],
+  "externalReferences": [
+    {
+      "type": "vcs",
+      "url": "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "rustmesh",
+      "purl": "pkg:cargo/rustmesh@2.3.0",
+      "type": "application",
+      "version": "2.3.0"
+    },
+    "properties": [
+      {
+        "name": "rustmesh:cargo_packages_total",
+        "value": "468"
+      },
+      {
+        "name": "rustmesh:binary_attestations_count",
+        "value": "0"
+      }
+    ],
+    "timestamp": "2026-12-22T22:04:43.343656200+00:00",
+    "tools": [
+      {
+        "name": "rustmesh-node sbom",
+        "vendor": "RustMesh",
+        "version": "2.3.0"
+      }
+    ]
+  },
+  "specVersion": "1.5",
+  "version": 1,
+  "x_rustmesh_binary_provenance": []
+}

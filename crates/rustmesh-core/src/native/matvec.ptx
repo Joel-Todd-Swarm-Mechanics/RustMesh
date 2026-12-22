@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+// Thirty-two lanes (one full warp) per output row, four rows per CTA.
+// Four sub-groups of 8 lanes cooperatively stream consecutive 24-byte weight
+// records and 128-byte coalesced FP32 activation slices.
+// Rows and columns are never padded: launch requires rows % 16 == 0 and cols % 16 == 0.
+.version 8.0
+.target sm_75
+.address_size 64
+
+.visible .entry project(
+    .param .u64 weights, .param .u64 inputs, .param .u64 outputs,
+    .param .u32 groups
+) {
+    .reg .pred loop_more, is_lane0;
+    .reg .b32 a<12>;
+    .reg .b64 p<8>;
+    .reg .f32 f<10>;
+
+    ld.param.u64 p0, [weights];
+    ld.param.u64 p1, [inputs];
+    ld.param.u64 p2, [outputs];
+    ld.param.u32 a0, [groups];
+
+    mov.u32 a1, %tid.x;
+    mov.u32 a2, %ctaid.x;
+    shr.u32 a3, a1, 5;          // warp index in block (0..3)
+    mad.lo.u32 a4, a2, 4, a3;   // output row
+    and.b32 a5, a1, 31;         // warp lane (0..31)
+    shr.u32 a6, a5, 3;          // sub-group (0..3), initial group index
+    and.b32 a7, a5, 7;          // lane within 8-lane sub-group (0..7)
+
+    // Base record pointer for (row, g = sub-group)
+    mad.lo.u32 a8, a4, a0, a6;
+    mad.wide.u32 p3, a8, 24, p0;
+    mad.wide.u32 p4, a7, 2, p3;
+    // Input pointer: group * 64 bytes + sublane * 4 bytes
+    shl.b32 a9, a6, 4;
+    add.u32 a9, a9, a7;
+    mad.wide.u32 p5, a9, 4, p1;
+    mad.wide.u32 p6, a4, 4, p2;
+
+    mov.f32 f0, 0f00000000;
+    setp.lt.u32 loop_more, a6, a0;
+    @!loop_more bra reduce;
+
+next:
+    ld.global.nc.v2.f32 {f1, f2}, [p3];
+    ld.global.nc.u16 a10, [p4+8];
+    ld.global.nc.f32 f3, [p5];
+    ld.global.nc.f32 f4, [p5+32];
+    bfe.s32 a8, a10, 0, 8;
+    bfe.s32 a9, a10, 8, 8;
+    cvt.rn.f32.s32 f5, a8;
+    cvt.rn.f32.s32 f6, a9;
+    neg.f32 f2, f2;
+    fma.rn.f32 f7, f5, f1, f2;
+    fma.rn.f32 f8, f6, f1, f2;
+    fma.rn.f32 f0, f7, f3, f0;
+    fma.rn.f32 f0, f8, f4, f0;
+    add.u64 p3, p3, 96;
+    add.u64 p4, p4, 96;
+    add.u64 p5, p5, 256;
+    add.u32 a6, a6, 4;
+    setp.lt.u32 loop_more, a6, a0;
+    @loop_more bra next;
+
+reduce:
+    shfl.sync.bfly.b32 f9, f0, 16, 31, 0xffffffff;
+    add.rn.f32 f0, f0, f9;
+    shfl.sync.bfly.b32 f9, f0, 8, 31, 0xffffffff;
+    add.rn.f32 f0, f0, f9;
+    shfl.sync.bfly.b32 f9, f0, 4, 31, 0xffffffff;
+    add.rn.f32 f0, f0, f9;
+    shfl.sync.bfly.b32 f9, f0, 2, 31, 0xffffffff;
+    add.rn.f32 f0, f0, f9;
+    shfl.sync.bfly.b32 f9, f0, 1, 31, 0xffffffff;
+    add.rn.f32 f0, f0, f9;
+    setp.eq.u32 is_lane0, a5, 0;
+    @is_lane0 st.global.f32 [p6], f0;
+    ret;
+}
+
+// In-place SwiGLU elementwise activation: gate[i] = silu(gate[i]) * up[i].
+// Uses overflow-free exp(-|x|) formulation matching x * y / (1 + exp(-x)).
+.visible .entry swiglu_mul(
+    .param .u64 gate, .param .u64 up, .param .u32 count
+) {
+    .reg .pred oob, is_pos;
+    .reg .b32 idx, tid, n;
+    .reg .b64 pg, pu;
+    .reg .f32 g, u, ag, e, denom, num, sig, res;
+
+    ld.param.u32 n, [count];
+    mov.u32 idx, %ctaid.x;
+    mov.u32 tid, %tid.x;
+    mad.lo.u32 idx, idx, 256, tid;
+    setp.ge.u32 oob, idx, n;
+    @oob ret;
+
+    ld.param.u64 pg, [gate];
+    ld.param.u64 pu, [up];
+    mad.wide.u32 pg, idx, 4, pg;
+    mad.wide.u32 pu, idx, 4, pu;
+
+    ld.global.f32 g, [pg];
+    ld.global.nc.f32 u, [pu];
+    abs.f32 ag, g;
+    neg.f32 ag, ag;
+    mul.rn.f32 ag, ag, 0f3fb8aa3b; // log2(e)
+    ex2.approx.f32 e, ag;
+    add.rn.f32 denom, e, 0f3f800000;
+    setp.ge.f32 is_pos, g, 0f00000000;
+    selp.f32 num, 0f3f800000, e, is_pos;
+    div.rn.f32 sig, num, denom;
+    mul.rn.f32 res, g, u;
+    mul.rn.f32 res, res, sig;
+    st.global.f32 [pg], res;
+    ret;
+}

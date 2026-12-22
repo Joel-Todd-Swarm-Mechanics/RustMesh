@@ -1,0 +1,36 @@
+[package]
+name = "rustmesh_daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "RustMesh encrypted QUIC mesh hub, inference gateway, worker supervisor and native Studio telemetry"
+
+[[bin]]
+name = "rustmesh-daemon"
+path = "src/main.rs"
+
+[dependencies]
+rustmesh_core = { path = "../rustmesh-core" }
+rustmesh_hw = { path = "../rustmesh-hw" }
+rustmesh_net = { path = "../rustmesh-net" }
+axum = { version = "0.8.1", features = ["json", "ws"] }
+blake3 = "1.8"
+chrono = { version = "0.4.40", features = ["serde"] }
+futures-util = "0.3"
+hex = "0.4"
+rand = "0.8"
+reqwest = { version = "0.12.15", default-features = false, features = ["json", "rustls-tls", "stream"] }
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = { version = "1.0.140" }
+sha2 = "0.10.8"
+tokio = { version = "1.44.2", features = ["full"] }
+uuid = { version = "1.16.0", features = ["serde", "v4"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"

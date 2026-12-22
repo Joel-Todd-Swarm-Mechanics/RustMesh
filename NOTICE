@@ -1,0 +1,97 @@
+RustMesh
+Copyright 2026 Joel Todd (Swarm Mechanics) and RustMesh Contributors
+Canonical Upstream Repository: https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh
+
+Licensed under the Apache License, Version 2.0 (the "License").
+You may obtain a copy of the License in the LICENSE file at the root of this repository.
+
+MANDATORY ATTRIBUTION NOTICE (APACHE-2.0 SECTION 4(c) & 4(d)):
+This product includes original software architected and developed by Joel Todd
+(Swarm Mechanics, https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh). Any redistribution, fork, or derivative
+work in Source or Object/Binary form must retain this NOTICE file and original
+authorship attribution intact. You may append your own attribution notices for
+your modifications alongside this notice, but you may not remove or obscure
+the original creator attribution above.
+
+================================================================================
+1. RUST CRATE DEPENDENCIES (LINKED VIA CARGO)
+================================================================================
+
+RustMesh's Rust runtime (`crates/`) uses permissively licensed open-source
+crates (MIT, Apache-2.0, BSD-2/3-Clause, ISC, or Zlib), including:
+- Tokio, Axum, Hyper, Tower, Reqwest, Futures-Util (MIT / Apache-2.0)
+- Tokio-Tungstenite, Tungstenite (MIT / Apache-2.0)
+- Quinn (QUIC), Rustls, Ring, RCGen (MIT / Apache-2.0 / ISC)
+- Optional `--features fast-vaes-tls`: aws-lc-rs (ISC / Apache-2.0)
+- ed25519-dalek, BLAKE3, SHA-2, Base64, Hex, Rand (BSD-3-Clause / CC0 / Apache-2.0 / MIT)
+- eframe, egui, glow, winit (MIT / Apache-2.0)
+- Serde, Serde JSON, Chrono, UUID, Sysinfo (MIT / Apache-2.0)
+
+================================================================================
+2. INTEROPERABLE EXTERNAL INFERENCE ENGINES, KERNELS & TOOLKITS
+================================================================================
+
+RustMesh is an independent Rust orchestration, scheduling, and encrypted mesh
+layer. It interoperates out-of-process via CLI and standard HTTP/RPC APIs with
+user-installed engines and vendor toolkits without bundling or copying their
+source code:
+- llama.cpp & ggml: Georgi Gerganov and contributors (MIT)
+- ik_llama.cpp: Iwan Kawrakow, Laszlo Jagusztin, and contributors (MIT)
+- Betelgeuse (`bel-server`, Sagittarius-A DFlash2, Muse-Glimmer FQ4-G256/MT12): Betelgeuse-AI and contributors (`https://github.com/Betelgeuse-AI/Betelgeuse`, MIT)
+- BasinKV (host-backed NVFP4/INT8 sparse KV cache): Zellige AI (`https://github.com/zellige-ai/basinkv`, Apache-2.0)
+- chonk.cpp: Andy Li / V3sr and contributors (`V3sr/chonk.cpp`, MIT)
+- Strata: Niko1221 / Strata contributors (`Niko1221/Strata`, MIT) & ISTA-DASLab K-quant model builds
+- Magnitude: Magnitude contributors (`magnitudedev/magnitude`, Apache-2.0)
+- FreeToken: FlashML / UC Berkeley / MIT contributors (`FlashML-org/FreeToken`, Apache-2.0, Yang et al. `arXiv:2608.16157`)
+- mistral.rs & Candle: Eric Buehler (`EricLBuehler/mistral.rs`, MIT) & Hugging Face Candle (MIT / Apache-2.0)
+- ExLlamaV3 (EXL3 / QTIP Viterbi kernels): turboderp and contributors (MIT)
+- Apple MLX & JACCL: Apple Inc. (MIT)
+- vLLM: vLLM Project contributors (Apache-2.0)
+- SGLang: LMSYS / SGLang contributors (Apache-2.0)
+- FlashInfer & NVIDIA CUTLASS: FlashInfer & NVIDIA contributors (Apache-2.0 / BSD-3-Clause)
+- Marlin (W4A16 FP16xINT4 kernels): IST-DASLab / Elias Frantar and contributors (Apache-2.0)
+- Unsloth Dynamic 2.0 GGUF quantisation: Unsloth AI (Apache-2.0)
+- AMD ROCm, hipBLASLt, Composable Kernel, AITER, and Mesa RADV (MIT / Apache-2.0)
+- Intel oneAPI SYCL & Level Zero runtime (Apache-2.0 / MIT)
+- nvdriver & nvdriver-core: Eric Hartford and contributors (MIT)
+- V100 HBM2 clock & memory research references: arikamidotnet and FBR-ROM
+- Tailscale (optional external overlay network CLI/route interop): Tailscale Inc. (BSD-3-Clause)
+
+Compatible open-weights model families (such as Qwen, Gemma, DeepSeek, Llama,
+Granite, and Mistral) remain the property of their respective authors and are
+never bundled or distributed by RustMesh.
+
+Optional external OS/kernel utilities (such as Linux MIT `nvdriver` / `nvidia_rs.ko`,
+experimental `nvdriver-windows` alpha, or GPL-2.0 `Zagitta/gpu-unlock`) and
+proprietary GPU firmware blobs (`nvdriver-firmware`) are NEVER bundled, linked,
+or distributed by RustMesh. RustMesh remains 100% Apache-2.0 and reads only
+standard OS sysfs/service telemetry when an administrator has installed them
+independently on a host.
+
+================================================================================
+3. CLEAN-ROOM IMPLEMENTATIONS INSPIRED BY PUBLISHED RESEARCH & OPEN DESIGNS
+================================================================================
+
+RustMesh's scheduling, routing, KV-affinity, P2P mesh framing, and autonomous
+fleet management components are independent clean-room Apache-2.0 Rust
+implementations (zero third-party source code copied) inspired by published
+computer-systems research and open-source architectural concepts:
+- RadixAttention: Shared-Prefix KV Cache Tree (Zheng et al., NeurIPS 2024)
+- Lyapunov Drift-Plus-Penalty: Michael J. Neely (2010); BLIS / llm-d EDPP
+- Preble: Distributed Prefix-Cache-Aware Routing (ICLR 2025)
+- Helix: Heterogeneous Multi-GPU Max-Flow Scheduling (ASPLOS 2025)
+- Llumnix: Dynamic Request Migration & KV Defragmentation (OSDI 2024)
+- FastServe: Skip-Join Multi-Level Feedback Queue (OSDI 2024)
+- DistServe: Disaggregated Prefill and Decoding (OSDI 2024)
+- VTC: Virtual Token Counter Fair Serving (OSDI 2024)
+- QLM / EDF: Queue-Length & Deadline-Aware LLM Scheduling (SoCC 2024)
+- DRF: Dominant Resource Fairness (NSDI 2011)
+- RouteLLM: Contextual Cascade & Bandit Routing (ICLR 2025)
+- Speculative Decoding: Leviathan et al. (ICML 2023), EAGLE-3, DFlash2, and hardware-keyed speculative parity/speed micro-gating concepts (`joshuaswarren/neuralsplice`, Apache-2.0)
+- Distributed Speculative Pipeline & Split Serving: PipeSpec (ACL 2025), SpecPipe (arXiv 2025), and HexGen-2 (2025)
+- Activation & KV-Cache Compression: TAH-Quant (Walsh-Hadamard tile activation quantization, arXiv 2025/2026), TurboQuant (ICLR 2026), and KIVI
+- Parallax & prima.cpp: Heterogeneous Pipeline Parallelism & Halda scheduling
+- Bandwidth-Adaptive CPU-GPU MoE Co-Execution (`q*` closed-form partitioning & elastic KV/expert VRAM): FreeToken (Yang et al., `arXiv:2608.16157`, Apache-2.0)
+- Encrypted Ed25519 QUIC ticket & P2P mesh patterns: inspired conceptually by
+  Iroh (n0-computer/iroh, MIT/Apache-2.0) and Mesh-LLM (MIT/Apache-2.0)
+- MAPE-K & Active Inference: Closed-loop autonomous systems management

@@ -1,0 +1,33 @@
+[Unit]
+Description=RustMesh Central GPU Compute & Encrypted QUIC Hub
+Documentation=https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rustmesh
+Group=rustmesh
+Environment=RUSTMESH_BIND=127.0.0.1:11435
+Environment=RUSTMESH_ENABLE_LAN_MESH=1
+Environment=RUSTMESH_RUNTIME_DIR=/var/lib/rustmesh/runtime
+Environment=RUSTMESH_SHARD_DIR=/var/lib/rustmesh/models
+Environment=RUSTMESH_ENGINE_DIR=/var/lib/rustmesh/engine
+ExecStart=/usr/local/bin/rustmesh-daemon
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+# Enterprise systemd sandboxing
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+StateDirectory=rustmesh
+ReadWritePaths=/var/lib/rustmesh
+
+[Install]
+WantedBy=multi-user.target

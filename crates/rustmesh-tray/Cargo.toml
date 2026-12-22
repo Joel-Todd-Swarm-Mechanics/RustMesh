@@ -1,0 +1,18 @@
+[package]
+name = "rustmesh_tray"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Ultra-lightweight pure-Rust cross-OS (Windows, Linux, macOS) tray companion & hidden process supervisor for RustMesh Mission Control & 1-click Yield Local GPU"
+
+[[bin]]
+name = "rustmesh-tray"
+path = "src/main.rs"
+
+[dependencies]
+blake3 = "1.8"
+serde_json = "1"
+sha2 = "0.10.8"

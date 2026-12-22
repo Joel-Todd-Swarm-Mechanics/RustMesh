@@ -1,0 +1,51 @@
+# Prometheus Alerting Rules for RustMesh Distributed GPU Compute & Memory Mesh
+# Scrape target: http://127.0.0.1:11435/metrics
+
+groups:
+  - name: rustmesh_cluster_health
+    interval: 15s
+    rules:
+      - alert: RustMeshHubDown
+        expr: up{job="rustmesh-daemon"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "RustMesh Hub is unreachable on {{ $labels.instance }}"
+          description: "The local RustMesh Hub /metrics endpoint failed scrape checks for 30 seconds."
+
+      - alert: RustMeshWddmVramSpillRisk
+        expr: rustmesh_local_gpu_wddm_spill_risk == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Windows WDDM VRAM spill watermark active on {{ $labels.instance }}"
+          description: "Physical GPU VRAM usage exceeded the 85% WDDM anti-spill watermark; RustMesh is steering new requests to healthy peers."
+
+      - alert: RustMeshTokioEventLoopStalls
+        expr: increase(rustmesh_tokio_event_loop_stalls_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tokio event-loop stall (>50ms) detected on {{ $labels.instance }}"
+          description: "At least one >50ms control-plane scheduling delay occurred in the last 5 minutes."
+
+      - alert: RustMeshPooledVramDepleted
+        expr: rustmesh_pooled_healthy_vram_mib < 2048
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pooled healthy GPU VRAM below 2 GiB across the RustMesh cluster"
+          description: "Total free/usable VRAM across the Hub and healthy QUIC peers dropped below 2,048 MiB."
+
+      - alert: RustMeshRbacUnauthorizedSpike
+        expr: increase(rustmesh_rbac_denied_total[5m]) > 25
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated HTTP 401/403 RBAC denials on {{ $labels.instance }}"
+          description: "More than 25 unauthorized or under-scoped API token attempts were blocked in 5 minutes."

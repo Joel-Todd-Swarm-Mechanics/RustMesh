@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rustmesh-core",
+    "crates/rustmesh-hw",
+    "crates/rustmesh-net",
+    "crates/rustmesh-daemon",
+    "crates/rustmesh-node",
+    "crates/rustmesh-tray",
+    "crates/rustmesh-studio",
+]
+
+[workspace.package]
+version = "2.3.0"
+edition = "2021"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
+homepage = "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

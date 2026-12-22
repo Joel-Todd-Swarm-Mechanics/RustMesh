@@ -1,0 +1,60 @@
+{
+  "title": "RustMesh Distributed GPU Compute & Elastic MoE Pool",
+  "uid": "rustmesh-v230-pool",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "tags": ["rustmesh", "gpu", "quic", "moe", "llm"],
+  "timezone": "browser",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Pooled Healthy GPU VRAM (MiB)",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "rustmesh_pooled_healthy_vram_mib", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Elastic MoE Unswapped Host RAM (MiB)",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "rustmesh_pooled_elastic_moe_ram_mib", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Enrolled Encrypted QUIC Peers",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "targets": [{ "expr": "rustmesh_enrolled_quic_peers", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "BLAKE3 Audit Chain Entries",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "targets": [{ "expr": "rustmesh_audit_chain_entries_total", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Pooled VRAM & Elastic MoE RAM Over Time",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "targets": [
+        { "expr": "rustmesh_pooled_healthy_vram_mib", "legendFormat": "Pooled Healthy VRAM (MiB)", "refId": "A" },
+        { "expr": "rustmesh_pooled_elastic_moe_ram_mib", "legendFormat": "Elastic MoE Host RAM (MiB)", "refId": "B" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "RBAC Denials, Token Rate Limits & Tokio Stalls",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "targets": [
+        { "expr": "rate(rustmesh_rbac_denied_total[5m])", "legendFormat": "RBAC 401/403 Denials/s", "refId": "A" },
+        { "expr": "rate(rustmesh_token_rate_limited_total[5m])", "legendFormat": "Token 429 Quota/s", "refId": "B" },
+        { "expr": "rate(rustmesh_tokio_event_loop_stalls_total[5m])", "legendFormat": "Tokio Stalls (>50ms)/s", "refId": "C" }
+      ]
+    }
+  ]
+}
