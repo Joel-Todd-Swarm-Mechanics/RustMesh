@@ -461,16 +461,13 @@ en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
     let bound_port = listener.local_addr().expect("local_addr").port();
     assert!(crate::local_engines::RpcChildGuard::is_port_bound(bound_port));
     drop(listener);
-    // Darwin can keep a just-closed listener bound until the kernel finishes
-    // disposing of the socket. Require actual release within this short deadline.
-    #[cfg(target_os = "macos")]
+    // OS kernels (Darwin and Linux ARM64 under concurrent test load) can briefly hold
+    // a just-closed listener until socket disposal finishes; require release within 500 ms.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while crate::local_engines::RpcChildGuard::is_port_bound(bound_port)
+        && std::time::Instant::now() < deadline
     {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-        while crate::local_engines::RpcChildGuard::is_port_bound(bound_port)
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(!crate::local_engines::RpcChildGuard::is_port_bound(bound_port));
     assert!(remote_sh.contains("apple-silicon-stress --json"));
