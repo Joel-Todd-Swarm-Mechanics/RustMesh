@@ -67,7 +67,7 @@ pub(crate) async fn scrape_worker(
     if !snap.has_any() {
         return None;
     }
-    let mut sup = supervisor.lock().ok()?;
+    let mut sup = supervisor.try_lock().ok()?;
     let worker = sup.workers.get_mut(&id)?;
     if !worker.ready || worker.port != port || worker.started_at != started
         || worker.metrics_updated_at.is_some_and(|at| at >= sampled) {

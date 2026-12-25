@@ -46,26 +46,71 @@ pub(super) async fn persist_patrol_state_async(st: &DaemonState, serialized: Str
     .await;
 }
 
+/// True ONLY when Hub GPU telemetry reports a real physical GPU with at least one non-zero
+/// live reading (temperature, free VRAM, or external VRAM). Rejects `0°C / 0 MiB` sensor stalls
+/// and timeout fallback snapshots before any WDDM spill or auto-yield decision can fire.
+pub(crate) fn has_valid_hub_gpu_telemetry(
+    total_vram_mib: u64,
+    gpu_temp_c: u32,
+    free_vram_mib: u64,
+    external_vram_mib: u64,
+) -> bool {
+    total_vram_mib > 0 && (gpu_temp_c > 0 || free_vram_mib > 0 || external_vram_mib > 0)
+}
+
 /// True ONLY when Hub WDDM `>= 84%` physical VRAM usage requires autonomous operator intervention:
-/// - `active_local_workers == 0` (external co-tenant owns VRAM -> silent `auto_yield_local_gpu`),
+/// - valid non-zero GPU telemetry (`total_vram_mib > 0` and live temp/free/external reading > 0), AND
+/// - `active_local_workers == 0` with real external pressure (`external_vram_mib >= 2_048` or `free_vram_mib < 768`),
 /// - `has_retirable_idle` (an expired TTL worker can actually be swept by `retire_idle_workers`),
 /// - `external_vram_mib >= 3_072` (`>= 3 GiB` external co-tenant competing alongside our worker), OR
 /// - `free_vram_mib < 768` (`>= 97%` physical exhaustion).
 ///
-/// Prevents RustMesh's own active `keep_warm` / `q*` large-MoE workers (`85-92%` VRAM) from
-/// triggering false `retire_idle_workers` failure loops or red Sentinel Radar alarms!
+/// Prevents RustMesh's own active `keep_warm` / `q*` large-MoE workers (`85-92%` VRAM) and
+/// `0°C / 0 MiB` telemetry stalls from triggering false yields or red Sentinel Radar alarms!
 pub(crate) fn is_actionable_hub_wddm_patrol_risk(
     tel_wddm_spill_risk: bool,
     active_local_workers: usize,
     has_retirable_idle: bool,
     external_vram_mib: u64,
     free_vram_mib: u64,
+    total_vram_mib: u64,
+    gpu_temp_c: u32,
 ) -> bool {
     tel_wddm_spill_risk
-        && (active_local_workers == 0
+        && has_valid_hub_gpu_telemetry(total_vram_mib, gpu_temp_c, free_vram_mib, external_vram_mib)
+        && ((active_local_workers == 0 && (external_vram_mib >= 2_048 || free_vram_mib < 768))
             || has_retirable_idle
             || external_vram_mib >= 3_072
             || free_vram_mib < 768)
+}
+
+/// Validates whether `auto_yield_local_gpu` may actually activate yield and drain local Hub workers.
+/// Returns `Ok(is_thermal)` when justified, or `Err(reason)` when telemetry is stalled/zero or
+/// neither thermal nor external-VRAM/exhaustion thresholds are met.
+pub(crate) fn should_execute_auto_yield_local_gpu(
+    total_vram_mib: u64,
+    gpu_temp_c: u32,
+    free_vram_mib: u64,
+    external_vram_mib: u64,
+    yield_c: u32,
+) -> Result<bool, String> {
+    if !has_valid_hub_gpu_telemetry(total_vram_mib, gpu_temp_c, free_vram_mib, external_vram_mib) {
+        return Err(format!(
+            "Refused auto_yield_local_gpu: invalid or stalled Hub GPU telemetry ({} MiB total, {} MiB free, {} MiB external at {}°C); zero workers drained.",
+            total_vram_mib, free_vram_mib, external_vram_mib, gpu_temp_c
+        ));
+    }
+    let is_thermal = gpu_temp_c >= yield_c;
+    if !is_thermal
+        && external_vram_mib < 2_048
+        && (total_vram_mib == 0 || free_vram_mib >= 768)
+    {
+        return Err(format!(
+            "Refused auto_yield_local_gpu: below thermal guard ({}°C < {}°C) with low external VRAM ({} MiB < 2048 MiB) and safe free VRAM ({} MiB >= 768 MiB); zero workers drained.",
+            gpu_temp_c, yield_c, external_vram_mib, free_vram_mib
+        ));
+    }
+    Ok(is_thermal)
 }
 
 /// Evaluates Windows peer WDDM pressure without double-counting the 15% polite VRAM cap
@@ -118,22 +163,33 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
             !e.lease_arbiter.active_leases().is_empty()
         })
         .unwrap_or(false);
-    let (active_local_workers, has_retirable_idle, recently_stopped_local) = st
-        .supervisor
-        .lock()
-        .map(|mut s| {
-            let cnt = s
-                .list_workers()
-                .into_iter()
-                .filter(|w| w.uses_local_hub_gpu)
-                .count();
-            let retirable = s.has_retirable_idle_workers(has_active_leases);
-            let recent_stop = s.recently_stopped_local_worker_within(Duration::from_secs(6));
-            (cnt, retirable, recent_stop)
+    let sup_snapshot_arc = Arc::clone(&st.supervisor);
+    let (active_local_workers, has_retirable_idle, recently_stopped_local) =
+        tokio::task::spawn_blocking(move || {
+            sup_snapshot_arc
+                .lock()
+                .map(|mut s| {
+                    let cnt = s
+                        .list_workers()
+                        .into_iter()
+                        .filter(|w| w.uses_local_hub_gpu)
+                        .count();
+                    let retirable = s.has_retirable_idle_workers(has_active_leases);
+                    let recent_stop = s.recently_stopped_local_worker_within(Duration::from_secs(6));
+                    (cnt, retirable, recent_stop)
+                })
+                .unwrap_or((0, false, false))
         })
+        .await
         .unwrap_or((0, false, false));
 
     let post_stop_teardown_grace = recently_stopped_local && active_local_workers == 0;
+    let valid_hub_gpu_tel = has_valid_hub_gpu_telemetry(
+        tel.total_vram_mib,
+        tel.gpu_temp_c,
+        tel.free_vram_mib,
+        tel.external_vram_mib,
+    );
     let hub_wddm_risk = !post_stop_teardown_grace
         && is_actionable_hub_wddm_patrol_risk(
             tel.wddm_spill_risk,
@@ -141,6 +197,8 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
             has_retirable_idle,
             tel.external_vram_mib,
             tel.free_vram_mib,
+            tel.total_vram_mib,
+            tel.gpu_temp_c,
         );
 
     let shard_probe_path = st
@@ -193,6 +251,12 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
         last_tunnel_error: None,
     }];
 
+    let hub_active_by_node = st
+        .workloads
+        .lock()
+        .map(|w| w.active_counts_by_node())
+        .unwrap_or_default();
+
     for p in &peers {
         // Treat `0.0 GB` as truly disk-full whenever deep inventory was actually collected!
         let disk_free = p.system_inventory.as_ref().and_then(|i| {
@@ -202,9 +266,12 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
                 None
             }
         });
+        let eff_peer_active = p
+            .active_requests
+            .max(hub_active_by_node.get(&p.node.node_id).copied().unwrap_or(0) as u32);
         let peer_wddm_risk = is_actionable_peer_wddm_patrol_risk(
             &p.node.os_family,
-            p.active_requests,
+            eff_peer_active,
             p.node.usable_vram_mib,
             p.node.total_vram_or_uma_mib,
         );
@@ -292,12 +359,13 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
             .checked_div(tel.total_vram_mib)
             .unwrap_or(0) as u8;
         let shield_pct = patrol.thresholds.hub_vram_shield_pct.clamp(50, 95);
-        // Only classify Hub VRAM pressure as external co-tenant training when external (non-RustMesh)
-        // allocations themselves reach `shield_pct` (or trigger WDDM spill with zero local RustMesh
-        // workers), so Orbital Sentinel never mistakes RustMesh's own large model load for a co-tenant.
+        // Only classify Hub VRAM pressure as external co-tenant training when live GPU telemetry
+        // is valid and external (non-RustMesh) allocations themselves reach `shield_pct` (or
+        // trigger actionable WDDM spill with zero local RustMesh workers and >= 2 GiB external VRAM).
         patrol.hub_external_training = !post_stop_teardown_grace
+            && valid_hub_gpu_tel
             && ((tel.external_vram_mib >= 1_024 && external_pct >= shield_pct)
-                || (tel.wddm_spill_risk && active_local_workers == 0));
+                || (hub_wddm_risk && active_local_workers == 0 && tel.external_vram_mib >= 2_048));
         patrol.healthy_remote_peer_count = healthy_remote_cnt;
         patrol.active_local_workers = active_local_workers;
         patrol.display_names.clear();
@@ -418,6 +486,39 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
                 }
             }
             "flush_idle_local_serve" => {
+                // Never assassinate an actively serving peer worker mid-stream below critical overheat;
+                // Lyapunov thermal steering routes new turns away while active generations complete cleanly.
+                let peer_active_now = hub_active_by_node
+                    .get(&b.node_id)
+                    .copied()
+                    .unwrap_or(0)
+                    .max(
+                        peers
+                            .iter()
+                            .find(|p| p.node.node_id == b.node_id)
+                            .map(|p| p.active_requests as u64)
+                            .unwrap_or(0),
+                    );
+                let peer_temp_c = peers
+                    .iter()
+                    .find(|p| p.node.node_id == b.node_id)
+                    .map(|p| p.gpu_temp_c)
+                    .unwrap_or(0);
+                let crit_c = st
+                    .patrol
+                    .lock()
+                    .map(|p| p.thresholds.thermal_critical_c)
+                    .unwrap_or(80);
+                if peer_active_now > 0 && peer_temp_c < crit_c {
+                    deferred.insert(
+                        b.node_id.clone(),
+                        format!(
+                            "PEER_SERVE_BUSY: '{}' has {} active request(s) at {}C (< critical {}C); deferring flush_idle_local_serve.",
+                            b.node_id, peer_active_now, peer_temp_c, crit_c
+                        ),
+                    );
+                    continue;
+                }
                 match st
                     .mesh_hub
                     .registry
@@ -438,65 +539,84 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
                     .lock()
                     .map(|p| (p.thresholds.thermal_auto_yield_c, p.thresholds.thermal_resume_c))
                     .unwrap_or((74, 64));
-                let is_thermal = tel.gpu_temp_c >= yield_c;
-                if let Ok(mut y) = st.yield_state.lock() {
-                    y.enabled = true;
-                    y.reason = if is_thermal {
-                        format!("autopilot_thermal_guard_{}C", tel.gpu_temp_c)
-                    } else {
-                        format!("autopilot_cotenant_vram_shield_{}MiB", tel.external_vram_mib)
-                    };
-                    y.enabled_at_utc = Some(utc_now());
-                }
-                // Drain RustMesh's OWN local-Hub-GPU workers (leaving pure remote-RPC workers intact!)
-                // so warm managed workers stop holding VRAM / generating heat on the yielded Hub GPU.
-                let drained_ids: Vec<String> = {
-                    let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
-                    let local_ids: Vec<String> = sup
-                        .list_workers()
-                        .into_iter()
-                        .filter(|w| w.uses_local_hub_gpu)
-                        .map(|w| w.worker_id)
-                        .collect();
-                    let mut stopped = Vec::new();
-                    for wid in local_ids {
-                        if sup.stop_worker(&wid).is_ok() {
-                            stopped.push(wid);
+                match should_execute_auto_yield_local_gpu(
+                    tel.total_vram_mib,
+                    tel.gpu_temp_c,
+                    tel.free_vram_mib,
+                    tel.external_vram_mib,
+                    yield_c,
+                ) {
+                    Err(refusal_msg) => (false, refusal_msg, b.variational_free_energy),
+                    Ok(is_thermal) => {
+                        if let Ok(mut y) = st.yield_state.lock() {
+                            y.enabled = true;
+                            y.reason = if is_thermal {
+                                format!("autopilot_thermal_guard_{}C", tel.gpu_temp_c)
+                            } else {
+                                format!("autopilot_cotenant_vram_shield_{}MiB", tel.external_vram_mib)
+                            };
+                            y.enabled_at_utc = Some(utc_now());
                         }
-                    }
-                    stopped
-                };
-                if !drained_ids.is_empty() {
-                    if let Ok(mut eng) = st.engine.lock() {
-                        for wid in &drained_ids {
-                            eng.worker_supervisor.remove_worker(wid);
+                        // Drain RustMesh's OWN local-Hub-GPU workers off the Tokio worker thread
+                        // (leaving pure remote-RPC workers intact!) and release the supervisor lock
+                        // between each worker stop so control-plane readers never stall.
+                        let sup_drain = Arc::clone(&st.supervisor);
+                        let drained_ids: Vec<String> = tokio::task::spawn_blocking(move || {
+                            let local_ids: Vec<String> = {
+                                let mut sup = sup_drain.lock().unwrap_or_else(|p| p.into_inner());
+                                sup.list_workers()
+                                    .into_iter()
+                                    .filter(|w| w.uses_local_hub_gpu)
+                                    .map(|w| w.worker_id)
+                                    .collect()
+                            };
+                            let mut stopped = Vec::new();
+                            for wid in local_ids {
+                                let ok = {
+                                    let mut sup = sup_drain.lock().unwrap_or_else(|p| p.into_inner());
+                                    sup.stop_worker(&wid).is_ok()
+                                };
+                                if ok {
+                                    stopped.push(wid);
+                                }
+                            }
+                            stopped
+                        })
+                        .await
+                        .unwrap_or_default();
+                        if !drained_ids.is_empty() {
+                            if let Ok(mut eng) = st.engine.lock() {
+                                for wid in &drained_ids {
+                                    eng.worker_supervisor.remove_worker(wid);
+                                }
+                            }
                         }
+                        if let Ok(mut p) = st.patrol.lock() {
+                            p.hub_yield_active = true;
+                            p.hub_auto_yielded_by_operator = true;
+                        }
+                        let drained_note = if drained_ids.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" Drained {} local Hub worker(s).", drained_ids.len())
+                        };
+                        (
+                            true,
+                            if is_thermal {
+                                format!(
+                                    "Autonomously activated Yield Local GPU at {}°C (>= {}°C): shifting RustMesh traffic to cool peers (auto-resumes <= {}°C).{drained_note}",
+                                    tel.gpu_temp_c, yield_c, resume_c
+                                )
+                            } else {
+                                format!(
+                                    "Autonomously shielding Hub GPU ({} MiB external co-tenant VRAM active at {}°C): routing RustMesh pool traffic to peers.{drained_note}",
+                                    tel.external_vram_mib, tel.gpu_temp_c
+                                )
+                            },
+                            (b.variational_free_energy - 2.2).max(0.0),
+                        )
                     }
                 }
-                if let Ok(mut p) = st.patrol.lock() {
-                    p.hub_yield_active = true;
-                    p.hub_auto_yielded_by_operator = true;
-                }
-                let drained_note = if drained_ids.is_empty() {
-                    String::new()
-                } else {
-                    format!(" Drained {} local Hub worker(s).", drained_ids.len())
-                };
-                (
-                    true,
-                    if is_thermal {
-                        format!(
-                            "Autonomously activated Yield Local GPU at {}°C (>= {}°C): shifting RustMesh traffic to cool peers (auto-resumes <= {}°C).{drained_note}",
-                            tel.gpu_temp_c, yield_c, resume_c
-                        )
-                    } else {
-                        format!(
-                            "Autonomously shielding Hub GPU ({} MiB external co-tenant VRAM active at {}°C): routing RustMesh pool traffic to peers.{drained_note}",
-                            tel.external_vram_mib, tel.gpu_temp_c
-                        )
-                    },
-                    (b.variational_free_energy - 2.2).max(0.0),
-                )
             }
             "auto_resume_local_gpu" => {
                 if let Ok(mut y) = st.yield_state.lock() {
@@ -515,25 +635,29 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
                 )
             }
             "retire_idle_workers" => {
-                let retired_cnt = {
-                    let has_leases = st
-                        .engine
-                        .lock()
-                        .map(|mut e| {
-                            let _ = e.lease_arbiter.prune_expired_leases();
-                            !e.lease_arbiter.active_leases().is_empty()
-                        })
-                        .unwrap_or(false);
-                    let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
+                let has_leases = st
+                    .engine
+                    .lock()
+                    .map(|mut e| {
+                        let _ = e.lease_arbiter.prune_expired_leases();
+                        !e.lease_arbiter.active_leases().is_empty()
+                    })
+                    .unwrap_or(false);
+                let sup_retire = Arc::clone(&st.supervisor);
+                let retired_cnt = tokio::task::spawn_blocking(move || {
+                    let mut sup = sup_retire.lock().unwrap_or_else(|p| p.into_inner());
                     sup.retire_idle_workers(has_leases).len()
-                };
+                })
+                .await
+                .unwrap_or(0);
                 if retired_cnt > 0 {
                     (
                         true,
                         format!("Swept {retired_cnt} expired RustMesh-owned worker(s); co-tenants untouched."),
                         (b.variational_free_energy - 1.2).max(0.0),
                     )
-                } else if tel.external_vram_mib >= 3_072
+                } else if valid_hub_gpu_tel
+                    && tel.external_vram_mib >= 3_072
                     && !current_yield_on
                     && healthy_remote_cnt > 0
                 {

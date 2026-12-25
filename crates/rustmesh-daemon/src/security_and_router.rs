@@ -450,19 +450,21 @@ fn cached_local_host_mesh_caps() -> LocalHostMeshCaps {
 
 pub(crate) fn warm_local_host_mesh_capabilities() {
     let _ = cached_local_host_mesh_caps();
+    let _ = refresh_live_local_engine_names_sync();
 }
 
-fn discover_live_local_engine_names() -> Vec<String> {
+fn engine_names_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> {
     type EngineNameCache = std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>>;
     static ENGINE_NAMES_CACHE: std::sync::OnceLock<EngineNameCache> = std::sync::OnceLock::new();
-    let cache = ENGINE_NAMES_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-    if let Ok(guard) = cache.lock() {
-        if let Some((ts, ref names)) = *guard {
-            if ts.elapsed() < Duration::from_secs(30) {
-                return names.clone();
-            }
-        }
-    }
+    ENGINE_NAMES_CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn engine_names_refresh_in_flight() -> &'static std::sync::atomic::AtomicBool {
+    static IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    &IN_FLIGHT
+}
+
+fn refresh_live_local_engine_names_sync() -> Vec<String> {
     let discovered = RealProcessSupervisor::discover_available_engines_fast();
     let mut engines = Vec::new();
     if let Some(obj) = discovered.as_object() {
@@ -473,6 +475,7 @@ fn discover_live_local_engine_names() -> Vec<String> {
             "freetoken",
             "betelgeuse",
             "strata",
+            "warpgrid",
             "ik_llama_cpp",
             "mistral_rs",
             "vllm_rs",
@@ -488,10 +491,44 @@ fn discover_live_local_engine_names() -> Vec<String> {
             }
         }
     }
-    if let Ok(mut guard) = cache.lock() {
+    if let Ok(mut guard) = engine_names_cache().lock() {
         *guard = Some((std::time::Instant::now(), engines.clone()));
     }
     engines
+}
+
+fn discover_live_local_engine_names() -> Vec<String> {
+    let cache = engine_names_cache();
+    let mut stale_or_cold = true;
+    let mut cached_names: Vec<String> = Vec::new();
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, ref names)) = *guard {
+            cached_names = names.clone();
+            if ts.elapsed() < Duration::from_secs(30) {
+                stale_or_cold = false;
+            }
+        }
+    }
+    // Never run synchronous PATH/WinGet/LOCALAPPDATA filesystem scans on a Tokio worker thread:
+    // return the cached engine list immediately and refresh on a single-flight background thread.
+    if stale_or_cold
+        && engine_names_refresh_in_flight()
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+    {
+        let _ = std::thread::Builder::new()
+            .name("rustmesh-engine-names-refresh".into())
+            .spawn(|| {
+                let _ = refresh_live_local_engine_names_sync();
+                engine_names_refresh_in_flight().store(false, std::sync::atomic::Ordering::Release);
+            });
+    }
+    cached_names
 }
 
 pub(crate) fn local_workstation_mesh_node(

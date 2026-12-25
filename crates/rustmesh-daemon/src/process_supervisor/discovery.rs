@@ -216,13 +216,14 @@ impl RealProcessSupervisor {
         let strata_bin = resolve_binary_path("RUSTMESH_STRATA_BIN", "strata");
         let magnitude_bin = resolve_binary_path("RUSTMESH_MAGNITUDE_BIN", "magnitude");
         let freetoken_bin = resolve_freetoken_binary_path();
+        let warpgrid_bin = resolve_binary_path("RUSTMESH_WARPGRID_BIN", "warpgrid");
         let rpc_bin = resolve_binary_path("RUSTMESH_RPC_SERVER_BIN", "rpc-server");
         let ik_bin = resolve_binary_path("RUSTMESH_IK_LLAMA_BIN", "ik-llama-server");
         let mistral_bin = resolve_binary_path("RUSTMESH_MISTRALRS_BIN", "mistralrs-server");
         let vllm_rs_bin = resolve_binary_path("RUSTMESH_VLLM_RS_BIN", "vllm-rs");
         let mlx_bin = resolve_binary_path("RUSTMESH_MLX_SERVER_BIN", "mlx_lm.server")
             .or_else(|| resolve_binary_path("RUSTMESH_MLX_LAUNCH_BIN", "mlx.launch"));
-        let (wsl_ready, wsl_ft_ready, wsl_betelgeuse_ready, wsl_strata_ready) =
+        let (wsl_ready, wsl_ft_ready, wsl_betelgeuse_ready, wsl_strata_ready, wsl_warpgrid_ready) =
             if cfg!(target_os = "windows") {
                 let wsl_bin = super::freetoken_sidecar::resolve_wsl_binary_path_cached();
                 (
@@ -238,9 +239,14 @@ impl RealProcessSupervisor {
                         "Ubuntu",
                         "strata",
                     ),
+                    super::freetoken_sidecar::cached_wsl2_cli_ready(
+                        wsl_bin.as_deref(),
+                        "Ubuntu",
+                        "warpgrid",
+                    ),
                 )
             } else {
-                (false, false, false, false)
+                (false, false, false, false, false)
             };
         Self::format_discovered_engines_json(
             llama_bin.is_some(),
@@ -250,6 +256,9 @@ impl RealProcessSupervisor {
             freetoken_bin.is_some(),
             betelgeuse_bin.is_some(),
             strata_bin.is_some(),
+            None,
+            warpgrid_bin.is_some(),
+            None,
             rpc_bin.is_some(),
             None,
             ik_bin.is_some(),
@@ -260,11 +269,12 @@ impl RealProcessSupervisor {
             wsl_ft_ready,
             wsl_betelgeuse_ready,
             wsl_strata_ready,
+            wsl_warpgrid_ready,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn format_discovered_engines_json(
+    pub(super) fn format_discovered_engines_json(
         llama_avail: bool,
         llama_build: Option<u64>,
         llama_version_line: Option<&str>,
@@ -272,6 +282,9 @@ impl RealProcessSupervisor {
         freetoken_avail: bool,
         betelgeuse_avail: bool,
         strata_avail: bool,
+        strata_version: Option<&str>,
+        warpgrid_avail: bool,
+        warpgrid_version: Option<&str>,
         rpc_avail: bool,
         rpc_build: Option<u64>,
         ik_avail: bool,
@@ -282,6 +295,7 @@ impl RealProcessSupervisor {
         wsl_ft_avail: bool,
         wsl_betelgeuse_avail: bool,
         wsl_strata_avail: bool,
+        wsl_warpgrid_avail: bool,
     ) -> Value {
         json!({
             "rustmesh_native": {
@@ -351,7 +365,8 @@ impl RealProcessSupervisor {
                 "available": strata_avail || wsl_strata_avail,
                 "native_binary": strata_avail,
                 "wsl2_cuda_bridge_ready": wsl_strata_avail,
-                "engine_version_target": "v0.2.36",
+                "engine_version_target": strata_version.unwrap_or("v0.2.42"),
+                "installed_version": strata_version,
                 "unified_main_engine": true,
                 "supports_4tier_dynamic_expert_engine": true,
                 "supports_tiered_vram_ram_nvme_moe": true,
@@ -367,6 +382,20 @@ impl RealProcessSupervisor {
                 "supports_128k_native_context": true,
                 "supports_elastic_1m_context": true,
                 "supports_8gb_128k_zero_ssd": true,
+            },
+            "warpgrid": {
+                "available": warpgrid_avail || wsl_warpgrid_avail,
+                "native_binary": warpgrid_avail,
+                "wsl2_cuda_bridge_ready": wsl_warpgrid_avail,
+                "installed_version": warpgrid_version,
+                "license": "Apache-2.0",
+                "default_port": 8888,
+                "openai_base_path": "/v1",
+                "supports_exl3_mixed_bit_moe": true,
+                "supports_adaptive_speculative_decoding": true,
+                "supports_nvme_radix_prefix_cache": true,
+                "warplink_exposed_on_lan": false,
+                "security_policy": "loopback_only_over_encrypted_quic_tunnel",
             },
             "rpc_server": {
                 "available": rpc_avail,
@@ -392,7 +421,7 @@ impl RealProcessSupervisor {
             },
             "wsl2_cuda_bridge": {
                 "available": wsl_avail,
-                "supported_engines": ["betelgeuse", "freetoken", "strata", "wsl_sglang", "wsl_vllm"],
+                "supported_engines": ["betelgeuse", "freetoken", "strata", "warpgrid", "wsl_sglang", "wsl_vllm"],
             }
         })
     }
@@ -404,13 +433,14 @@ impl RealProcessSupervisor {
         let strata_bin = resolve_binary_path("RUSTMESH_STRATA_BIN", "strata");
         let magnitude_bin = resolve_binary_path("RUSTMESH_MAGNITUDE_BIN", "magnitude");
         let freetoken_bin = resolve_freetoken_binary_path();
+        let warpgrid_bin = resolve_binary_path("RUSTMESH_WARPGRID_BIN", "warpgrid");
         let rpc_bin = resolve_binary_path("RUSTMESH_RPC_SERVER_BIN", "rpc-server");
         let ik_bin = resolve_binary_path("RUSTMESH_IK_LLAMA_BIN", "ik-llama-server");
         let mistral_bin = resolve_binary_path("RUSTMESH_MISTRALRS_BIN", "mistralrs-server");
         let vllm_rs_bin = resolve_binary_path("RUSTMESH_VLLM_RS_BIN", "vllm-rs");
         let mlx_bin = resolve_binary_path("RUSTMESH_MLX_SERVER_BIN", "mlx_lm.server")
             .or_else(|| resolve_binary_path("RUSTMESH_MLX_LAUNCH_BIN", "mlx.launch"));
-        let (wsl_ready, wsl_ft_ready, wsl_betelgeuse_ready, wsl_strata_ready) =
+        let (wsl_ready, wsl_ft_ready, wsl_betelgeuse_ready, wsl_strata_ready, wsl_warpgrid_ready) =
             if cfg!(target_os = "windows") {
                 let wsl_bin = super::freetoken_sidecar::resolve_wsl_binary_path_cached();
                 (
@@ -429,10 +459,21 @@ impl RealProcessSupervisor {
                         "Ubuntu",
                         "strata",
                     ),
+                    super::freetoken_sidecar::probe_wsl2_cli_ready(
+                        wsl_bin.as_deref(),
+                        "Ubuntu",
+                        "warpgrid",
+                    ),
                 )
             } else {
-                (false, false, false, false)
+                (false, false, false, false, false)
             };
+        let strata_ver = strata_bin
+            .as_deref()
+            .and_then(|p| probe_cli_semver_tag(Path::new(p)));
+        let warpgrid_ver = warpgrid_bin
+            .as_deref()
+            .and_then(|p| probe_cli_semver_tag(Path::new(p)));
         let llama_ver = llama_bin
             .as_deref()
             .map(|p| rustmesh_core::probe_llama_binary_version(Path::new(p)));
@@ -453,6 +494,9 @@ impl RealProcessSupervisor {
             freetoken_bin.is_some(),
             betelgeuse_bin.is_some(),
             strata_bin.is_some(),
+            strata_ver.as_deref(),
+            warpgrid_bin.is_some(),
+            warpgrid_ver.as_deref(),
             rpc_bin.is_some(),
             rpc_build,
             ik_bin.is_some(),
@@ -463,8 +507,67 @@ impl RealProcessSupervisor {
             wsl_ft_ready,
             wsl_betelgeuse_ready,
             wsl_strata_ready,
+            wsl_warpgrid_ready,
         )
     }
+}
+
+/// Extracts a normalized `vX.Y.Z` semantic version tag from `<bin> --version` output
+/// with a bounded 2-second windowless timeout.
+fn probe_cli_semver_tag(bin: &Path) -> Option<String> {
+    let mut cmd = Command::new(bin);
+    cmd.arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
+    let combined = format!(
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    parse_semver_tag_from_text(&combined)
+}
+
+pub(super) fn parse_semver_tag_from_text(text: &str) -> Option<String> {
+    for raw_tok in text.split_whitespace() {
+        let cleaned = raw_tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+        let without_v = cleaned.strip_prefix('v').or_else(|| cleaned.strip_prefix('V')).unwrap_or(cleaned);
+        let mut parts = without_v.split('.');
+        let (Some(maj), Some(min), Some(pat)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        if !maj.is_empty()
+            && !min.is_empty()
+            && !pat.is_empty()
+            && maj.chars().all(|c| c.is_ascii_digit())
+            && min.chars().all(|c| c.is_ascii_digit())
+            && pat.chars().all(|c| c.is_ascii_digit())
+        {
+            return Some(format!("v{maj}.{min}.{pat}"));
+        }
+    }
+    None
 }
 
 /// (llama.cpp b13360+) before falling back to legacy `rpc-server`.
@@ -489,7 +592,10 @@ pub fn resolve_binary_path(env_override: &str, default_name: &str) -> Option<Str
     } else {
         &[default_name]
     };
-    if matches!(default_name, "llama-server" | "rpc-server") {
+    if matches!(
+        default_name,
+        "llama-server" | "rpc-server" | "warpgrid" | "strata" | "betelgeuse"
+    ) {
         let mut search_roots: Vec<PathBuf> = Vec::new();
         if let Ok(self_exe) = std::env::current_exe() {
             if let Some(dir) = self_exe.parent() {
@@ -548,7 +654,7 @@ pub fn resolve_binary_path(env_override: &str, default_name: &str) -> Option<Str
             search_roots.push(PathBuf::from("/usr/local/bin"));
         }
         for dir in search_roots {
-            for sub in ["cuda", "engine", "", "bin", "vulkan"] {
+            for sub in ["cuda", "engine", "", "bin", "vulkan", "strata", "betelgeuse", "warpgrid"] {
                 let base = if sub.is_empty() {
                     dir.clone()
                 } else {
@@ -607,6 +713,63 @@ pub fn resolve_binary_path(env_override: &str, default_name: &str) -> Option<Str
                             }
                         }
                     }
+                }
+            }
+        }
+        if default_name == "warpgrid" {
+            if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+                for cand in [
+                    PathBuf::from(&local_app)
+                        .join("Programs")
+                        .join("WarpGrid")
+                        .join("warpgrid.exe"),
+                    PathBuf::from(&local_app)
+                        .join("WarpGrid")
+                        .join("warpgrid.exe"),
+                ] {
+                    if cand.is_file() {
+                        return Some(cand.to_string_lossy().to_string());
+                    }
+                }
+            }
+            if let Ok(profile) = std::env::var("USERPROFILE") {
+                let cand = PathBuf::from(profile)
+                    .join(".local")
+                    .join("bin")
+                    .join("warpgrid.exe");
+                if cand.is_file() {
+                    return Some(cand.to_string_lossy().to_string());
+                }
+            }
+        }
+        if default_name == "strata" {
+            if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+                for cand in [
+                    PathBuf::from(&local_app)
+                        .join("Programs")
+                        .join("Strata")
+                        .join("strata.exe"),
+                    PathBuf::from(&local_app)
+                        .join("Programs")
+                        .join("Strata")
+                        .join("bin")
+                        .join("strata.exe"),
+                    PathBuf::from(&local_app)
+                        .join("Strata")
+                        .join("strata.exe"),
+                ] {
+                    if cand.is_file() {
+                        return Some(cand.to_string_lossy().to_string());
+                    }
+                }
+            }
+            if let Ok(profile) = std::env::var("USERPROFILE") {
+                let cand = PathBuf::from(profile)
+                    .join(".local")
+                    .join("bin")
+                    .join("strata.exe");
+                if cand.is_file() {
+                    return Some(cand.to_string_lossy().to_string());
                 }
             }
         }
@@ -713,6 +876,44 @@ pub fn resolve_binary_path(env_override: &str, default_name: &str) -> Option<Str
                 let cand = dir.join(name);
                 if cand.is_file() {
                     return Some(cand.to_string_lossy().to_string());
+                }
+            }
+        }
+        if default_name == "warpgrid" {
+            if let Ok(home) = std::env::var("HOME") {
+                let h = PathBuf::from(home.trim());
+                for cand in [
+                    h.join(".local")
+                        .join("opt")
+                        .join("warpgrid")
+                        .join("bin")
+                        .join("warpgrid"),
+                    h.join(".local").join("bin").join("warpgrid"),
+                ] {
+                    if cand.is_file() {
+                        return Some(cand.to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+        if default_name == "strata" {
+            if let Ok(home) = std::env::var("HOME") {
+                let h = PathBuf::from(home.trim());
+                for cand in [
+                    h.join(".local")
+                        .join("opt")
+                        .join("strata")
+                        .join("bin")
+                        .join("strata"),
+                    h.join(".local")
+                        .join("opt")
+                        .join("strata")
+                        .join("strata"),
+                    h.join(".local").join("bin").join("strata"),
+                ] {
+                    if cand.is_file() {
+                        return Some(cand.to_string_lossy().to_string());
+                    }
                 }
             }
         }

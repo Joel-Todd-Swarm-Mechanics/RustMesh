@@ -92,6 +92,11 @@ pub(crate) const UPSTREAM_WATCHLIST: &[UpstreamWatchTarget] = &[
         category: "inference_patterns",
         reason: "Apache-2.0 cross-engine speculative parity gating, negative-drafter auto-disable laws, and OECP-1 KV translation research",
     },
+    UpstreamWatchTarget {
+        repo: "cglab-public/warpgrid",
+        category: "inference_engine",
+        reason: "Apache-2.0 standalone C++20/CUDA/ROCm/Metal engine with EXL3 mixed-bit MoE, adaptive speculative decoding, and NVMe radix prefix cache",
+    },
 ];
 
 pub(crate) fn is_apache2_compatible_spdx(spdx: &str) -> bool {
@@ -177,6 +182,18 @@ fn github_response(raw: &str) -> Option<(u16, &str)> {
 // Outer None means the request failed. Inner None is a confirmed absence of a release.
 fn github_release_snapshot(raw: &str) -> Option<Option<String>> {
     let (status, body) = github_response(raw)?;
+    if status == 404 {
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            return Some(None);
+        }
+        let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+        let is_not_found = value
+            .get("message")
+            .and_then(|m| m.as_str())
+            .is_some_and(|m| m.eq_ignore_ascii_case("not found"));
+        return is_not_found.then_some(None);
+    }
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     match status {
         200 => value
@@ -184,9 +201,73 @@ fn github_release_snapshot(raw: &str) -> Option<Option<String>> {
             .and_then(|t| t.as_str())
             .filter(|tag| !tag.trim().is_empty())
             .map(|tag| Some(tag.to_owned())),
-        404 if value.get("message").and_then(|m| m.as_str()) == Some("Not Found") => Some(None),
         _ => None,
     }
+}
+
+/// Parses `curl -sSI https://github.com/<owner>/<repo>/releases/latest` HTTP redirect headers
+/// as a zero-API-quota fallback when GitHub REST API is rate-limited (HTTP 403/429).
+/// - Redirect to `.../<repo>/releases/tag/<tag>` -> `Some(Some(<tag>))`
+/// - Redirect to `.../<repo>/releases` (no `/tag/`) -> `Some(None)` (confirmed zero releases)
+/// - Any non-redirect / error -> `None`
+pub(crate) fn parse_github_latest_release_redirect(
+    raw_headers: &str,
+    repo: &str,
+) -> Option<Option<String>> {
+    let repo_low = repo.trim().to_ascii_lowercase();
+    if repo_low.is_empty() {
+        return None;
+    }
+    let tag_marker = format!("/{repo_low}/releases/tag/");
+    let empty_marker = format!("/{repo_low}/releases");
+    for line in raw_headers.lines() {
+        let trimmed = line.trim();
+        let Some((hdr, val)) = trimmed.split_once(':') else {
+            continue;
+        };
+        if !hdr.trim().eq_ignore_ascii_case("location") {
+            continue;
+        }
+        let loc = val.trim();
+        let loc_low = loc.to_ascii_lowercase();
+        if let Some(pos) = loc_low.find(&tag_marker) {
+            let tag_part = &loc[pos + tag_marker.len()..];
+            let tag = tag_part
+                .split(['?', '#', '/'])
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !tag.is_empty() {
+                return Some(Some(tag.to_string()));
+            }
+        }
+        let clean_loc_low = loc_low
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('/');
+        if clean_loc_low.ends_with(&empty_marker) {
+            return Some(None);
+        }
+    }
+    None
+}
+
+fn fetch_github_latest_release_via_html_redirect(repo: &str) -> Option<Option<String>> {
+    let url = format!("https://github.com/{repo}/releases/latest");
+    let headers = run_windowless_capture(
+        "curl",
+        &[
+            "-sS",
+            "-I",
+            "--max-time",
+            "8",
+            "-H",
+            "User-Agent: RustMesh-Upstream-Check",
+            &url,
+        ],
+    )?;
+    parse_github_latest_release_redirect(&headers, repo)
 }
 
 fn checked_upstream_entry(
@@ -315,9 +396,12 @@ pub(crate) fn run_upstream_ecosystem_check(
     save_state: bool,
     state_file_override: Option<std::path::PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let token = std::env::var("GITHUB_TOKEN")
-        .ok()
-        .filter(|s| !s.trim().is_empty());
+    let token = ["GITHUB_TOKEN", "GH_TOKEN"].into_iter().find_map(|key| {
+        std::env::var(key)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.chars().any(|c| matches!(c, '\r' | '\n' | '\0')))
+    });
     let state_path = state_file_override.unwrap_or_else(default_upstream_seen_path);
     let prev_wm = load_upstream_watermark(&state_path);
     let mut next_wm = prev_wm.clone();
@@ -404,7 +488,15 @@ pub(crate) fn run_upstream_ecosystem_check(
             }
             parse_github_repo_snapshot(body)
         });
-        let release_snapshot = fetch(&rel_url).and_then(|raw| github_release_snapshot(&raw));
+        let release_snapshot = fetch(&rel_url)
+            .and_then(|raw| github_release_snapshot(&raw))
+            .or_else(|| {
+                if repo_meta.is_some() {
+                    fetch_github_latest_release_via_html_redirect(item.repo)
+                } else {
+                    None
+                }
+            });
         let latest_release = release_snapshot.as_ref().and_then(|r| r.as_ref());
 
         let (reachable, stars, pushed_at, default_branch, license) = match repo_meta {
@@ -695,5 +787,32 @@ mod upstream_status_tests {
         save_upstream_watermark_atomic(&path, &watermark).expect("replace existing watermark");
         assert_eq!(load_upstream_watermark(&path).updated_epoch_s, 1);
         std::fs::remove_file(path).expect("remove test watermark");
+    }
+
+    #[test]
+    fn warpgrid_is_watched_and_html_redirect_fallback_resolves_tags_and_zero_releases() {
+        let wg = UPSTREAM_WATCHLIST
+            .iter()
+            .find(|t| t.repo == "cglab-public/warpgrid")
+            .expect("cglab-public/warpgrid must be in UPSTREAM_WATCHLIST");
+        assert_eq!(wg.category, "inference_engine");
+
+        let tag_headers = "HTTP/1.1 302 Found\r\nLocation: https://github.com/joshuaswarren/neuralsplice/releases/tag/v1.1.0\r\n";
+        assert_eq!(
+            parse_github_latest_release_redirect(tag_headers, "joshuaswarren/neuralsplice"),
+            Some(Some("v1.1.0".to_string()))
+        );
+
+        let no_rel_headers = "HTTP/1.1 302 Found\r\nLocation: https://github.com/ikawrakow/ik_llama.cpp/releases\r\n";
+        assert_eq!(
+            parse_github_latest_release_redirect(no_rel_headers, "ikawrakow/ik_llama.cpp"),
+            Some(None)
+        );
+
+        let error_headers = "HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n";
+        assert_eq!(
+            parse_github_latest_release_redirect(error_headers, "joshuaswarren/neuralsplice"),
+            None
+        );
     }
 }

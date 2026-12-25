@@ -404,9 +404,23 @@ fn v200_builds_betelgeuse_basinkv_512k_strata_and_dflash2_commands() {
     assert!(!nv_kv);
     assert_eq!(nv_tag, None);
     // DFlash2 auto-pairing on llama_server when sibling DFlash2 GGUF exists
-    if resolve_binary_path("RUSTMESH_LLAMA_SERVER_BIN", "llama-server").is_some() {
-        let dir = std::env::temp_dir().join("rustmesh_dflash2_test");
+    // (ENV_TEST_LOCK is already held at function entry; use a controlled stub binary so tests
+    // are never skewed by an ancient WinGet build)
+    {
+        let dir = std::env::temp_dir().join(format!(
+            "rustmesh_dflash2_test_{}",
+            std::process::id()
+        ));
         let _ = std::fs::create_dir_all(&dir);
+        let stub_bin = dir.join(if cfg!(target_os = "windows") {
+            "llama-server.exe"
+        } else {
+            "llama-server"
+        });
+        std::fs::write(&stub_bin, b"").unwrap();
+        let prev_bin = std::env::var_os("RUSTMESH_LLAMA_SERVER_BIN");
+        std::env::set_var("RUSTMESH_LLAMA_SERVER_BIN", &stub_bin);
+
         let target = dir.join("Qwen4-35B-A3B-UD-IQ4_XS.gguf");
         let draft = dir.join("Qwen4-35B-A3B-DFlash2-MXFP4.gguf");
         std::fs::write(&target, b"GGUF").unwrap();
@@ -415,6 +429,11 @@ fn v200_builds_betelgeuse_basinkv_512k_strata_and_dflash2_commands() {
         let spec = sup
             .build_launch_command(&req, 11450)
             .expect("dflash2 auto-pair spec");
+        if let Some(prev) = prev_bin {
+            std::env::set_var("RUSTMESH_LLAMA_SERVER_BIN", prev);
+        } else {
+            std::env::remove_var("RUSTMESH_LLAMA_SERVER_BIN");
+        }
         assert!(
             spec.args.contains(&"draft-dflash2".to_string())
                 || spec.args.contains(&"draft-dflash".to_string())
@@ -1152,5 +1171,232 @@ fn test_host_ram_kv_offload_emits_no_kv_offload_for_million_token_context() {
         .any(|o| o == "host_ram_kv_offload=on"));
 
     std::env::remove_var("RUSTMESH_LLAMA_SERVER_BIN");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn warpgrid_alias_parsing_loopback_command_builder_no_warplink_and_wsl2_path_translation() {
+    let _env_guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+    // 1. Alias parsing across both `RealEngineKind` and `ManagedInferenceBackend`
+    for alias in ["warpgrid", "warp_grid", "wsl_warpgrid", " WarpGrid "] {
+        assert_eq!(RealEngineKind::from_str_lossy(alias), RealEngineKind::WarpGrid);
+        assert_eq!(
+            rustmesh_core::ManagedInferenceBackend::from_str_lossy(alias),
+            rustmesh_core::ManagedInferenceBackend::WarpGrid
+        );
+    }
+    assert_eq!(RealEngineKind::WarpGrid.as_str(), "warpgrid");
+
+    // 2. Discovery JSON contract (Apache-2.0, loopback-only, EXL3/spec/NVMe flags, Strata v0.2.42)
+    let discovered = RealProcessSupervisor::format_discovered_engines_json(
+        true,
+        Some(13_709),
+        Some("version: 13709"),
+        false,
+        false,
+        false,
+        false,
+        None,
+        false,
+        Some("v0.11.1"),
+        true,
+        Some(13_709),
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+    );
+    assert_eq!(discovered["warpgrid"]["available"], json!(true));
+    assert_eq!(discovered["warpgrid"]["native_binary"], json!(false));
+    assert_eq!(discovered["warpgrid"]["wsl2_cuda_bridge_ready"], json!(true));
+    assert_eq!(discovered["warpgrid"]["license"], json!("Apache-2.0"));
+    assert_eq!(discovered["warpgrid"]["supports_exl3_mixed_bit_moe"], json!(true));
+    assert_eq!(
+        discovered["warpgrid"]["supports_adaptive_speculative_decoding"],
+        json!(true)
+    );
+    assert_eq!(
+        discovered["warpgrid"]["supports_nvme_radix_prefix_cache"],
+        json!(true)
+    );
+    assert_eq!(discovered["warpgrid"]["warplink_exposed_on_lan"], json!(false));
+    assert!(discovered["wsl2_cuda_bridge"]["supported_engines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "warpgrid"));
+    assert_eq!(discovered["strata"]["engine_version_target"], json!("v0.2.42"));
+
+    let discovered_live_strata = RealProcessSupervisor::format_discovered_engines_json(
+        false,
+        None,
+        None,
+        false,
+        false,
+        false,
+        true,
+        Some("v0.2.43"),
+        true,
+        None,
+        false,
+        None,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+    );
+    assert_eq!(
+        discovered_live_strata["strata"]["engine_version_target"],
+        json!("v0.2.43")
+    );
+    assert_eq!(
+        super::discovery::parse_semver_tag_from_text("strata 0.2.42 (cuda)"),
+        Some("v0.2.42".to_string())
+    );
+
+    // 3. Native WarpGrid command builder: strict `--host 127.0.0.1 --port <port>`, zero WarpLink flags
+    let tmp_dir = std::env::temp_dir().join(format!("rustmesh_wg_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let fake_wg = tmp_dir.join(if cfg!(target_os = "windows") {
+        "warpgrid.exe"
+    } else {
+        "warpgrid"
+    });
+    let model_dir = tmp_dir.join("model-exl3-snapshot");
+    let draft_dir = tmp_dir.join("dflash2-draft");
+    std::fs::create_dir_all(&model_dir).unwrap();
+    std::fs::create_dir_all(&draft_dir).unwrap();
+    std::fs::write(&fake_wg, b"fake").unwrap();
+
+    let prior_wg = std::env::var_os("RUSTMESH_WARPGRID_BIN");
+    let prior_wsl = std::env::var_os("RUSTMESH_WSL_BIN");
+    std::env::set_var("RUSTMESH_WARPGRID_BIN", &fake_wg);
+
+    let sup = RealProcessSupervisor::new();
+    let mut req = sample_req("warpgrid", &model_dir.to_string_lossy());
+    req.context_tokens = Some(131_072);
+    req.parallel_slots = Some(4);
+    req.chunked_prefill_tokens = Some(4_096);
+    req.kv_cache_quant = Some("int4".into());
+    req.draft_model_path = Some(draft_dir.to_string_lossy().to_string());
+    req.speculative_draft_max = Some(7);
+    req.expert_cache_mib = Some(16_384);
+
+    let built = sup
+        .build_launch_command(&req, 11_499)
+        .expect("native warpgrid command");
+    assert_eq!(built.engine, RealEngineKind::WarpGrid);
+    assert_eq!(built.loopback_port, 11_499);
+    assert_eq!(built.base_url, "http://127.0.0.1:11499/v1");
+    assert!(built.args.windows(2).any(|w| w == ["--host", "127.0.0.1"]));
+    assert!(built.args.windows(2).any(|w| w == ["--port", "11499"]));
+    assert!(built
+        .args
+        .windows(2)
+        .any(|w| w == ["--served-model-name", "test-alias"]));
+    assert!(built
+        .args
+        .windows(2)
+        .any(|w| w == ["--max-seq-len", "131072"]));
+    assert!(built.args.windows(2).any(|w| w == ["--max-slots", "4"]));
+    assert!(built.args.windows(2).any(|w| w == ["--max-chunk", "4096"]));
+    assert!(built.args.iter().any(|a| a == "--kv-int4"));
+    assert!(built.args.windows(2).any(|w| w[0] == "--dflash2"));
+    assert!(built.args.windows(2).any(|w| w == ["--draft-k", "7"]));
+    assert!(built
+        .args
+        .windows(2)
+        .any(|w| w == ["--vram-budget", "16.00"]));
+    for arg in &built.args {
+        let low = arg.to_ascii_lowercase();
+        assert!(!low.starts_with("--warplink"), "forbidden warplink flag: {arg}");
+        assert_ne!(low, "--discover", "forbidden --discover flag");
+        assert_ne!(low, "--seed-serve", "forbidden --seed-serve flag");
+        assert_ne!(low, "--tp-master", "forbidden --tp-master flag");
+        assert_ne!(low, "0.0.0.0", "forbidden wildcard bind");
+    }
+
+    // Reject RPC peer exposure on WarpGrid
+    let mut rpc_req = req.clone();
+    rpc_req.rpc_peers = vec!["127.0.0.1:50052".into()];
+    assert!(sup.build_launch_command(&rpc_req, 11_500).is_err());
+
+    // 4. WSL2 path translation check (all OSes) + Windows WSL2 bridge invocation check
+    let synthetic_win_path = format!("{}:\\models\\exl3-snapshot", 'D');
+    assert_eq!(
+        super::command_builder_moe::windows_path_to_wsl(&synthetic_win_path),
+        "/mnt/d/models/exl3-snapshot"
+    );
+    #[cfg(target_os = "windows")]
+    {
+        std::env::remove_var("RUSTMESH_WARPGRID_BIN");
+        let fake_wsl = tmp_dir.join("wsl.exe");
+        std::fs::write(&fake_wsl, b"fake").unwrap();
+        std::env::set_var("RUSTMESH_WSL_BIN", &fake_wsl);
+
+        let wsl_built = sup
+            .build_launch_command(&req, 11_501)
+            .expect("wsl2 warpgrid command");
+        assert_eq!(wsl_built.program, fake_wsl.to_string_lossy());
+        assert!(wsl_built.args.starts_with(&[
+            "-d".to_string(),
+            "Ubuntu".to_string(),
+            "--".to_string(),
+        ]));
+        assert!(wsl_built
+            .args
+            .windows(2)
+            .any(|w| w == ["--host", "127.0.0.1"]));
+        assert!(wsl_built.args.windows(2).any(|w| w == ["--port", "11501"]));
+        let model_idx = wsl_built
+            .args
+            .iter()
+            .position(|a| a == "--model")
+            .expect("--model flag");
+        assert!(
+            wsl_built.args[model_idx + 1].starts_with("/mnt/"),
+            "expected WSL /mnt/ translated path, got {}",
+            wsl_built.args[model_idx + 1]
+        );
+        let draft_idx = wsl_built
+            .args
+            .iter()
+            .position(|a| a == "--dflash2")
+            .expect("--dflash2 flag");
+        assert!(
+            wsl_built.args[draft_idx + 1].starts_with("/mnt/"),
+            "expected WSL /mnt/ translated draft path, got {}",
+            wsl_built.args[draft_idx + 1]
+        );
+        assert!(wsl_built
+            .args
+            .iter()
+            .all(|a| !a.to_ascii_lowercase().starts_with("--warplink")
+                && a != "--discover"
+                && a != "--seed-serve"
+                && a != "--tp-master"
+                && a != "0.0.0.0"));
+    }
+
+    std::env::remove_var("RUSTMESH_WARPGRID_BIN");
+    if let Some(v) = prior_wg {
+        std::env::set_var("RUSTMESH_WARPGRID_BIN", v);
+    }
+    std::env::remove_var("RUSTMESH_WSL_BIN");
+    if let Some(v) = prior_wsl {
+        std::env::set_var("RUSTMESH_WSL_BIN", v);
+    }
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

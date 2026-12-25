@@ -232,6 +232,9 @@ pub enum ManagedInferenceBackend {
     MlxJacclAppleSilicon,
     /// High-density consumer VRAM engine (`exllamav3` / EXL3 QTIP fused Viterbi kernels).
     ExLlamaV3,
+    /// Bare-metal Apache-2.0 C++20/GPU engine (`cglab-public/warpgrid`): CUDA/ROCm/Metal 4,
+    /// EXL3 mixed-bit MoE, adaptive speculative decoding, and persistent NVMe RadixPrefixCache.
+    WarpGrid,
 }
 
 impl ManagedInferenceBackend {
@@ -246,6 +249,7 @@ impl ManagedInferenceBackend {
             "mistral_rs" | "mistralrs" | "mistral_rs_native" => Self::MistralRsNative,
             "mlx" | "mlx_jaccl" | "mlx_jaccl_apple_silicon" | "jaccl" => Self::MlxJacclAppleSilicon,
             "exl3" | "exllamav3" | "exllama_v3" => Self::ExLlamaV3,
+            "warpgrid" | "warp_grid" | "wsl_warpgrid" => Self::WarpGrid,
             _ => Self::LmStudioOpenAi,
         }
     }
@@ -472,6 +476,30 @@ pub fn build_managed_driver_spec(
                 "NVIDIA Blackwell / Ada / Ampere (EXL3 QTIP Viterbi fused CUDA kernels)".to_string(),
             ],
             speed_rationale: "Maximises VRAM-bound decode tok/s on consumer NVIDIA GPUs via EXL3 (QTIP + fused Viterbi) quantization and Marlin/FlashInfer paths.".to_string(),
+        },
+        ManagedInferenceBackend::WarpGrid => ManagedDriverCommandSpec {
+            backend,
+            binary_name: "warpgrid".to_string(),
+            recommended_args: vec![
+                "--model".to_string(),
+                model_path_or_id.to_string(),
+                "--host".to_string(),
+                "127.0.0.1".to_string(),
+                "--max-seq-len".to_string(),
+                ctx.to_string(),
+                "--max-slots".to_string(),
+                "4".to_string(),
+            ],
+            supports_gbnf_strict_json: true,
+            supports_shared_prefix_kv: true,
+            supports_lossless_mtp_speculative: true,
+            nvme_ssd_weight_spill_blocked: true,
+            target_gpu_families: vec![
+                "NVIDIA CUDA (sm_86 / sm_89 / sm_120a / sm_121a)".to_string(),
+                "AMD ROCm / HIP (gfx950 / gfx1151 / gfx1100)".to_string(),
+                "Apple Silicon Metal 4 (M3-M5 UMA)".to_string(),
+            ],
+            speed_rationale: "Apache-2.0 standalone C++20/GPU engine with EXL3 mixed-bit MoE, adaptive speculative decoding, and persistent NVMe RadixPrefixCache bound strictly to loopback.".to_string(),
         },
     }
 }

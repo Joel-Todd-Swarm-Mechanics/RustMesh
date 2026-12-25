@@ -278,6 +278,25 @@ impl AimdConcurrencyController {
         }
     }
 
+    /// Scales the AIMD concurrency floor and ceiling dynamically with the live count of healthy
+    /// online GPUs so heavy models on one GPU (e.g. a 30B on Hub) can never collapse global
+    /// concurrency and starve idle peer GPUs serving fast models concurrently.
+    pub fn sync_cluster_gpu_capacity(&mut self, healthy_gpu_count: usize) {
+        if self.max_limit == 1 && healthy_gpu_count <= 1 {
+            return;
+        }
+        let gpus = healthy_gpu_count.max(1);
+        let target_min = gpus.saturating_mul(2).clamp(2, 64);
+        let target_max = gpus.saturating_mul(8).clamp(16, 256);
+        self.min_limit = target_min;
+        self.max_limit = target_max.max(target_min);
+        if self.current_limit < self.min_limit {
+            self.current_limit = self.min_limit;
+        } else if self.current_limit > self.max_limit {
+            self.current_limit = self.max_limit;
+        }
+    }
+
     /// Updates concurrency limit after a completed turn based on observed latency, GPU thermals, and VRAM headroom.
     /// `Some(0)` (zero free VRAM!) triggers immediate multiplicative backoff rather than being confused with unknown VRAM.
     pub fn observe_completion_opt(
@@ -292,18 +311,24 @@ impl AimdConcurrencyController {
             self.baseline_turn_ms = d.max(25.0);
             self.ema_turn_ms = d;
         } else {
-            // Only let real inference latencies (>= 25 ms) update the baseline, and apply a slow
-            // upward drift so one sub-ms cache hit never pins AIMD concurrency at `min_limit`.
+            // Only let real inference latencies (>= 25 ms) update the baseline, and use a smooth
+            // downward blend so mixing fast 2B peer turns with slow 30B Hub turns on a heterogeneous
+            // cluster never snaps `baseline_turn_ms` down and falsely triggers latency backoff.
             if d >= 25.0 {
-                let drifted = self.baseline_turn_ms * 1.005;
-                self.baseline_turn_ms = drifted.min(d).max(25.0);
+                if d < self.baseline_turn_ms {
+                    self.baseline_turn_ms =
+                        ((self.baseline_turn_ms * 0.90) + (d * 0.10)).max(25.0);
+                } else {
+                    self.baseline_turn_ms = (self.baseline_turn_ms * 1.005).min(d).max(25.0);
+                }
             }
             self.ema_turn_ms = (self.ema_turn_ms * 0.85) + (d * 0.15);
         }
 
         let thermal_stress = gpu_temp_c >= 74;
         let vram_stress = matches!(free_vram_mib, Some(free) if free < 1_536);
-        let latency_spike = self.ema_turn_ms > (self.baseline_turn_ms * 2.8).max(400.0);
+        let latency_spike =
+            had_queue_pressure && self.ema_turn_ms > (self.baseline_turn_ms * 3.5).max(1_000.0);
 
         if thermal_stress || vram_stress || latency_spike {
             let next = (((self.current_limit as f64) * 0.75).floor() as usize).max(self.min_limit);

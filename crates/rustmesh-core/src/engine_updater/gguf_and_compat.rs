@@ -554,6 +554,9 @@ pub fn is_ultra_sparse_moe_arch(arch: &str, model_hint: &str) -> bool {
             | "dbrx"
             | "arctic"
             | "jamba"
+            | "muse-glimmer"
+            | "muse_glimmer"
+            | "nemochonk"
     ) || a.contains("moe")
         || a.contains("deepseek4")
         || name_has_active_moe_marker(&h)

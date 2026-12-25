@@ -50,7 +50,7 @@ pub use discovery::{
 };
 pub use freetoken_sidecar::{
     cached_wsl2_freetoken_cli_ready_for, invalidate_freetoken_sidecar_caches,
-    is_wsl2_freetoken_cli_cache_warm, probe_wsl2_freetoken_cli_ready,
+    is_wsl2_freetoken_cli_cache_warm, probe_wsl2_cli_ready, probe_wsl2_freetoken_cli_ready,
     resolve_freetoken_spec_sidecar, resolve_model_bytes_cached, resolve_wsl_binary_path_cached,
 };
 use metrics::{is_safe_host_port, is_safe_wsl_distro, validate_safe_cli_value_arg};
@@ -77,6 +77,7 @@ pub enum RealEngineKind {
     Strata,
     Magnitude,
     FreeToken,
+    WarpGrid,
     IkLlamaCpp,
     MistralRs,
     MlxJaccl,
@@ -97,6 +98,7 @@ impl RealEngineKind {
             "freetoken" | "ft" | "flashml_freetoken" | "freetoken_hybrid" | "freetoken_qstar" => {
                 Self::FreeToken
             }
+            "warpgrid" | "warp_grid" | "wsl_warpgrid" => Self::WarpGrid,
             "ik_llama" | "ik_llama_cpp" | "ik_llama_pascal_dp4a" => Self::IkLlamaCpp,
             "mistral_rs" | "mistralrs" | "mistral_rs_native" => Self::MistralRs,
             "mlx" | "mlx_jaccl" | "mlx_jaccl_apple_silicon" => Self::MlxJaccl,
@@ -115,6 +117,7 @@ impl RealEngineKind {
             Self::Strata => "strata",
             Self::Magnitude => "magnitude",
             Self::FreeToken => "freetoken",
+            Self::WarpGrid => "warpgrid",
             Self::IkLlamaCpp => "ik_llama_cpp",
             Self::MistralRs => "mistral_rs",
             Self::MlxJaccl => "mlx_jaccl",

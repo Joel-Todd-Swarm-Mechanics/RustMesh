@@ -435,7 +435,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let poll_upstream = upstream.clone();
         let catalogue_tx = telemetry_tx.clone();
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_millis(250));
+            let mut interval = tokio::time::interval(Duration::from_millis(2_000));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             while !catalogue_tx.is_closed() {
                 interval.tick().await;
@@ -454,14 +454,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let poll_sup = Arc::clone(&supervisor);
         let poll_patrol = Arc::clone(&patrol);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_millis(250));
+            let mut interval = tokio::time::interval(Duration::from_millis(1_000));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
-                let own_vram_mib = poll_sup
-                    .lock()
-                    .map(|s| s.active_local_estimated_vram_mib())
-                    .unwrap_or(0);
+                let own_vram_mib = {
+                    let sup = Arc::clone(&poll_sup);
+                    tokio::task::spawn_blocking(move || {
+                        sup.lock()
+                            .map(|s| s.active_local_estimated_vram_mib())
+                            .unwrap_or(0)
+                    })
+                    .await
+                    .unwrap_or(0)
+                };
                 let shield_pct = poll_patrol
                     .lock()
                     .map(|p| p.thresholds.hub_vram_shield_pct)
@@ -559,10 +565,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
-                let targets = scrape_sup
-                    .lock()
-                    .map(|s| s.active_worker_metrics_targets())
-                    .unwrap_or_default();
+                // Never block a Tokio worker thread waiting on `supervisor` during worker spawns/kills;
+                // a busy lock simply skips this 250ms scrape tick and retries cleanly on the next tick.
+                let targets = match scrape_sup.try_lock() {
+                    Ok(s) => s.active_worker_metrics_targets(),
+                    Err(_) => continue,
+                };
                 let samples = futures_util::stream::iter(targets)
                     .map(|target| {
                         process_supervisor::scrape_worker(&scrape_client, &scrape_sup, target)

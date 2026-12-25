@@ -7,16 +7,42 @@ use super::*;
 
 /// Fast loopback active-listener probe + bindability check (guards against BSD/macOS `SO_REUSEADDR`
 /// allowing `127.0.0.1:<port>` bind while another daemon already listens on `0.0.0.0:<port>`).
+/// Uses a tight 5ms loopback timeout (local SYN-ACK completes in <0.2ms) so port probing never
+/// stalls the supervisor lock on Windows when scanning unused ports.
 pub fn is_loopback_port_available(port: u16) -> bool {
     if port < 1024 {
         return false;
     }
     TcpStream::connect_timeout(
         &SocketAddr::from(([127, 0, 0, 1], port)),
-        Duration::from_millis(20),
+        Duration::from_millis(5),
     )
     .is_err()
         && TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+/// Enables unified KV cache (`--kv-unified` + `--cache-reuse 0`) consistently on `llama.cpp >= b13435`
+/// for all slot counts (`parallel >= 1`) so cross-slot prompt sharing is never disabled and workers
+/// never emit `prompt sharing between slots is disabled: it needs --kv-unified`.
+pub(crate) fn should_enable_kv_unified(parallel: u32, probed_build: Option<u64>) -> bool {
+    parallel >= 1 && probed_build.unwrap_or(13_525) >= 13_435
+}
+
+/// Filters `--spec-type` tokens when NO `--model-draft` (`ctx_other`) is paired.
+/// Permits strictly model-free n-gram speculative drafters and rejects all `draft-*` modes
+/// (`draft-dflash`, `draft-dflash2`, `draft-dspark`, `draft-eagle3`, `draft-mtp`, `draft-simple`)
+/// so `llama-server` never logs `dflash requires ctx_other to be set`.
+pub(crate) fn filter_model_free_spec_tokens(raw_spec: &str) -> Vec<&str> {
+    raw_spec
+        .split(',')
+        .map(str::trim)
+        .filter(|tok| {
+            matches!(
+                *tok,
+                "ngram-mod" | "ngram-map-k4v" | "ngram-map-k" | "ngram-simple" | "ngram-cache"
+            )
+        })
+        .collect()
 }
 
 /// Real-silicon Apple Silicon Metal FlashAttention law (`llama.cpp b13559` on `Apple M6` Metal 4):
@@ -77,6 +103,25 @@ pub fn wddm_safe_moe_cache_fit_target_mib(
     } else {
         rustmesh_core::os_default_moe_cache_fit_target_mib(os_family)
     }
+}
+
+#[test]
+fn kv_unified_and_model_free_spec_token_guards() {
+    // Both single-slot (e.g. Glimmer/compact) and multi-slot workers on b13435+ must enable --kv-unified
+    assert!(should_enable_kv_unified(1, Some(13_435)));
+    assert!(should_enable_kv_unified(1, Some(13_563)));
+    assert!(should_enable_kv_unified(4, Some(13_563)));
+    assert!(should_enable_kv_unified(1, None));
+    assert!(!should_enable_kv_unified(4, Some(13_360)));
+    assert!(!should_enable_kv_unified(0, Some(13_563)));
+
+    // Without --model-draft (ctx_other), draft-* spec modes MUST be stripped while n-gram modes pass
+    assert!(filter_model_free_spec_tokens("draft-dflash").is_empty());
+    assert!(filter_model_free_spec_tokens("draft-dflash2,draft-mtp,draft-eagle3,draft-simple").is_empty());
+    assert_eq!(
+        filter_model_free_spec_tokens("draft-dflash,ngram-mod,ngram-map-k4v"),
+        vec!["ngram-mod", "ngram-map-k4v"]
+    );
 }
 
 #[test]
@@ -354,7 +399,7 @@ impl RealProcessSupervisor {
             }
             if TcpStream::connect_timeout(
                 &SocketAddr::from(([127, 0, 0, 1], p)),
-                Duration::from_millis(20),
+                Duration::from_millis(5),
             )
             .is_ok()
             {
@@ -532,11 +577,13 @@ impl RealProcessSupervisor {
                     kv,
                     kv,
                 );
-                // Multi-slot unified KV (`--kv-unified` + `--cache-reuse 0`) unlocks cross-slot
-                // shared-prefix reuse (+59.6% 4-slot burst speedup / 6.5x faster shared prefill).
+                // Unified KV (`--kv-unified` + `--cache-reuse 0`) on `llama.cpp >= b13435` unlocks
+                // cross-slot shared-prefix reuse (+59.6% 4-slot burst speedup / 6.5x faster shared
+                // prefill) and avoids `prompt sharing between slots is disabled: it needs --kv-unified`
+                // on both single-slot and multi-slot workers.
                 let probed_build =
                     rustmesh_core::probe_llama_binary_version(Path::new(&bin)).build_number;
-                let use_kv_unified = parallel > 1 && probed_build.unwrap_or(13_525) >= 13_435;
+                let use_kv_unified = should_enable_kv_unified(parallel, probed_build);
                 let mut args = vec![
                     "--host".into(),
                     "127.0.0.1".into(),
@@ -565,11 +612,13 @@ impl RealProcessSupervisor {
                     batch_size.to_string(),
                     "--cache-reuse".into(),
                     if use_kv_unified { "0" } else { "256" }.into(),
-                    "--slot-prompt-similarity".into(),
-                    "0.5".into(),
                     "--jinja".into(),
                     "--metrics".into(),
                 ];
+                if use_kv_unified || parallel > 1 {
+                    args.push("--slot-prompt-similarity".into());
+                    args.push("0.5".into());
+                }
                 if use_kv_unified {
                     args.push("--kv-unified".into());
                 }
@@ -983,6 +1032,7 @@ impl RealProcessSupervisor {
                     } else {
                         let dl = resolved_draft.to_ascii_lowercase();
                         let explicit_spec = req.spec_type.as_deref().map(str::trim);
+                        let supports_dflash = probed_build.unwrap_or(13_525) >= 13_435;
                         let supports_v2 = probed_build.unwrap_or(13_525) >= 13_450;
                         let is_dflash2 = supports_v2
                             && (dl.contains("dflash2")
@@ -996,66 +1046,74 @@ impl RealProcessSupervisor {
                         let is_dspark =
                             dl.contains("dspark") || explicit_spec == Some("draft-dspark");
                         let is_mtp = dl.contains("mtp") || explicit_spec == Some("draft-mtp");
-                        let draft_leaf =
-                            rustmesh_core::cross_os_file_name(&resolved_draft).to_ascii_lowercase();
-                        let is_two_head_mtp2 = is_mtp
-                            && (draft_leaf.starts_with("mtp-")
-                                || draft_leaf.starts_with("mtp_")
-                                || dl.contains("mtp-2")
-                                || dl.contains("mtp2"));
-                        let default_gamma = if is_dflash2 || is_dflash1 || is_dspark {
-                            7
-                        } else if is_two_head_mtp2 {
-                            2
-                        } else if is_mtp {
-                            4
+                        if (is_dflash2 || is_dflash1) && !supports_dflash {
+                            args.push("--spec-type".into());
+                            args.push("none".into());
+                            applied.push(
+                                "skipped_dflash_unsupported_llama_build=on".into(),
+                            );
                         } else {
-                            5
-                        };
-                        let gamma = req
-                            .speculative_draft_max
-                            .map(|g| if wan_amortization_active { g.max(6) } else { g })
-                            .unwrap_or_else(|| {
-                                if wan_amortization_active && !is_two_head_mtp2 {
-                                    default_gamma.max(6)
-                                } else {
-                                    default_gamma
-                                }
-                            })
-                            .clamp(1, 16);
-                        args.push("--model-draft".into());
-                        args.push(resolved_draft);
-                        if !clean_peers.is_empty() && hw_tuning.recommended_backend == "cuda" {
-                            args.push("--spec-draft-device".into());
-                            args.push("CUDA0".into());
-                        }
-                        if is_dflash2 {
-                            args.push("--spec-type".into());
-                            args.push("draft-dflash2".into());
-                            applied.push(format!("adaptive_dflash2_block_diffusion_n_max={gamma}"));
-                        } else if is_dflash1 {
-                            args.push("--spec-type".into());
-                            args.push("draft-dflash".into());
-                            applied.push(format!("adaptive_dflash_block_diffusion_n_max={gamma}"));
-                        } else if is_dspark {
-                            args.push("--spec-type".into());
-                            args.push("draft-dspark".into());
-                            applied.push(format!("native_dspark_speculative_n_max={gamma}"));
-                        } else if is_mtp {
-                            args.push("--spec-type".into());
-                            args.push("draft-mtp".into());
-                            if probed_build.unwrap_or(13_525) >= 13_435 {
-                                args.push("--spec-draft-ngl".into());
-                                args.push("all".into());
-                                args.push("--spec-draft-n-ubatch".into());
-                                args.push("64".into());
+                            let draft_leaf =
+                                rustmesh_core::cross_os_file_name(&resolved_draft).to_ascii_lowercase();
+                            let is_two_head_mtp2 = is_mtp
+                                && (draft_leaf.starts_with("mtp-")
+                                    || draft_leaf.starts_with("mtp_")
+                                    || dl.contains("mtp-2")
+                                    || dl.contains("mtp2"));
+                            let default_gamma = if is_dflash2 || is_dflash1 || is_dspark {
+                                7
+                            } else if is_two_head_mtp2 {
+                                2
+                            } else if is_mtp {
+                                4
+                            } else {
+                                5
+                            };
+                            let gamma = req
+                                .speculative_draft_max
+                                .map(|g| if wan_amortization_active { g.max(6) } else { g })
+                                .unwrap_or_else(|| {
+                                    if wan_amortization_active && !is_two_head_mtp2 {
+                                        default_gamma.max(6)
+                                    } else {
+                                        default_gamma
+                                    }
+                                })
+                                .clamp(1, 16);
+                            args.push("--model-draft".into());
+                            args.push(resolved_draft);
+                            if !clean_peers.is_empty() && hw_tuning.recommended_backend == "cuda" {
+                                args.push("--spec-draft-device".into());
+                                args.push("CUDA0".into());
                             }
-                            applied.push(format!("native_mtp_speculative_n_max={gamma}"));
-                        } else {
-                            applied.push(format!("leviathan_speculative_gamma={gamma}"));
+                            if is_dflash2 {
+                                args.push("--spec-type".into());
+                                args.push("draft-dflash2".into());
+                                applied.push(format!("adaptive_dflash2_block_diffusion_n_max={gamma}"));
+                            } else if is_dflash1 {
+                                args.push("--spec-type".into());
+                                args.push("draft-dflash".into());
+                                applied.push(format!("adaptive_dflash_block_diffusion_n_max={gamma}"));
+                            } else if is_dspark {
+                                args.push("--spec-type".into());
+                                args.push("draft-dspark".into());
+                                applied.push(format!("native_dspark_speculative_n_max={gamma}"));
+                            } else if is_mtp {
+                                args.push("--spec-type".into());
+                                args.push("draft-mtp".into());
+                                if probed_build.unwrap_or(13_525) >= 13_435 {
+                                    args.push("--spec-draft-ngl".into());
+                                    args.push("all".into());
+                                    args.push("--spec-draft-n-ubatch".into());
+                                    args.push("64".into());
+                                }
+                                applied.push(format!("native_mtp_speculative_n_max={gamma}"));
+                            } else {
+                                applied.push(format!("leviathan_speculative_gamma={gamma}"));
+                            }
+                            args.push("--spec-draft-n-max".into());
+                            args.push(gamma.to_string());
                         }
-                        args.push("--spec-draft-n-max".into());
-                        args.push(gamma.to_string());
                     }
                 } else {
                     // Empirical MoE-aware zero-VRAM speculative default:
@@ -1081,25 +1139,12 @@ impl RealProcessSupervisor {
                         applied.push("moe_aware_auto_spec=none".into());
                     }
                     if !raw_spec.eq_ignore_ascii_case("none") {
-                        let valid_tokens: Vec<&str> = raw_spec
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|tok| {
-                                matches!(
-                                    *tok,
-                                    "ngram-mod"
-                                        | "ngram-map-k4v"
-                                        | "ngram-map-k"
-                                        | "ngram-simple"
-                                        | "ngram-cache"
-                                        | "draft-simple"
-                                        | "draft-eagle3"
-                                        | "draft-dflash"
-                                        | "draft-mtp"
-                                )
-                            })
-                            .collect();
-                        if !valid_tokens.is_empty() {
+                        let valid_tokens = filter_model_free_spec_tokens(raw_spec);
+                        if valid_tokens.is_empty() {
+                            args.push("--spec-type".into());
+                            args.push("none".into());
+                            applied.push("skipped_model_draft_spec_without_draft_model=on".into());
+                        } else {
                             let joined = valid_tokens.join(",");
                             let ngram_cal_key = rustmesh_core::build_speculative_calibration_key(
                                 gate_gpu,

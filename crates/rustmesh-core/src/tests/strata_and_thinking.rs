@@ -585,6 +585,20 @@ use super::*;
         assert_eq!(aimd.observe_completion(100.0, true, 65, 8_192), 3);
         assert_eq!(aimd.observe_completion(100.0, true, 64, 8_192), 4);
 
+        //    (b2) Multi-GPU AIMD floor scales with healthy cluster GPU count so heterogeneous
+        //         fast peer (1.2s) + slow Hub (20s) turns never starve peer GPUs!
+        let mut multi_aimd = AimdConcurrencyController::default();
+        multi_aimd.sync_cluster_gpu_capacity(3);
+        assert_eq!(multi_aimd.min_limit, 6);
+        assert_eq!(multi_aimd.max_limit, 24);
+        for _ in 0..8 {
+            assert!(multi_aimd.observe_completion(1_200.0, true, 55, 8_192) >= 6);
+            assert!(multi_aimd.observe_completion(20_000.0, true, 74, 8_192) >= 6);
+        }
+        multi_aimd.sync_cluster_gpu_capacity(1);
+        assert_eq!(multi_aimd.min_limit, 2);
+        assert_eq!(multi_aimd.max_limit, 16);
+
         //    (c) Solo Hub (0 peers online) hitting 75C with active local workers retires workers!
         let mut solo_patrol = SystemOwnerPatrolEngine::new();
         solo_patrol.healthy_remote_peer_count = 0;

@@ -301,12 +301,20 @@ pub(super) fn build_multi_objective_chat_failover_chain(
                     execution_mode: "upstream_cotenant_proxy",
                 });
             } else {
+                let reason = if yield_local_on || hub_thermal_latched_pre {
+                    "No eligible compute node available: Hub local GPU is yielded or thermally protected and no healthy remote peer is ready.".to_string()
+                } else {
+                    format!(
+                        "No eligible compute node available for model '{chosen_model}': no active worker is serving it and the fallback upstream endpoint is unreachable or circuit-open."
+                    )
+                };
                 return Err(Box::new((
                     StatusCode::SERVICE_UNAVAILABLE,
                     Json(json!({
                         "error": {
-                            "message": "No eligible compute node available: Hub local GPU is yielded or thermally protected and no healthy remote peer is ready.",
+                            "message": reason,
                             "type": "rustmesh_capacity_unavailable",
+                            "model": chosen_model,
                             "hub_yielded": yield_local_on,
                             "hub_thermal_latched": hub_thermal_latched_pre,
                             "hub_gpu_temp_c": tel.gpu_temp_c,

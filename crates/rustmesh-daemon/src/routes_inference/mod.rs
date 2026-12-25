@@ -234,6 +234,42 @@ const CHAT_ATTEMPTS: usize = 3;
 const CHAT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(180);
 const CHAT_RECOVERY_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_CHAT_SLO_MS: u64 = 30 * 60 * 1_000;
+const TRANSIENT_UPSTREAM_RETRY_BACKOFFS_MS: [u64; 2] = [150, 400];
+
+/// Returns true ONLY for transient upstream HTTP statuses (`503`, `502`, `504`, `429`) safe to
+/// retry before response headers are sent to the client. Non-transient `4xx` (`400`, `401`, `403`,
+/// `404`, `413`, `422`) and `500`/`501` are never retried on the same target.
+pub(crate) fn is_transient_upstream_retryable_status(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE
+            | StatusCode::BAD_GATEWAY
+            | StatusCode::GATEWAY_TIMEOUT
+            | StatusCode::TOO_MANY_REQUESTS
+    )
+}
+
+/// Returns true for transient pre-response transport failures (connection refused, stale keep-alive
+/// close, connection reset before response headers), while strictly excluding full timeouts and
+/// non-transient builder/redirect errors.
+pub(crate) fn is_transient_upstream_transport_error(err: &reqwest::Error) -> bool {
+    !err.is_timeout()
+        && !err.is_builder()
+        && !err.is_redirect()
+        && (err.is_connect() || err.is_request() || err.is_body())
+}
+
+/// Returns the bounded backoff delay for `retry_idx` (`0 => 150ms`, `1 => 400ms`, `>= 2 => None`)
+/// only when `remaining_budget` comfortably exceeds the backoff plus a 250ms dispatch margin.
+pub(crate) fn should_retry_transient_upstream(
+    retry_idx: usize,
+    remaining_budget: Option<Duration>,
+) -> Option<Duration> {
+    let delay_ms = *TRANSIENT_UPSTREAM_RETRY_BACKOFFS_MS.get(retry_idx)?;
+    let delay = Duration::from_millis(delay_ms);
+    let rem = remaining_budget?;
+    (rem > delay + Duration::from_millis(250)).then_some(delay)
+}
 
 // reqwest's timeout covers the entire SSE body. Long, explicitly budgeted
 // requests share one deadline across queueing, generation and retries. Retain
@@ -426,8 +462,19 @@ pub(crate) async fn v1_chat_completions_handler(
     // ORDERED CHAOS ADMISSION GATE: OSDI '24 VTC + FastServe Skip-Join MLFQ
     // + SoCC '24 QLM/EDF + NSDI '11 DRF + Starvation-Free Aging + AIMD Control
     // =========================================================================
+    let healthy_cluster_gpus = 1usize.saturating_add(
+        st.mesh_hub
+            .registry
+            .list_peers()
+            .into_iter()
+            .filter(|p| !p.stale && p.auth_verified)
+            .count(),
+    );
     let (ticket_id, rx_dispatch) = {
         let mut eng = st.engine.lock().unwrap_or_else(|p| p.into_inner());
+        eng.ordered_chaos
+            .aimd
+            .sync_cluster_gpu_capacity(healthy_cluster_gpus);
         let ticket = match eng.ordered_chaos.enqueue_turn(
             &project_id,
             priority,
@@ -866,10 +913,24 @@ pub(crate) async fn v1_chat_completions_handler(
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("model".into(), Value::String(target.served_model_alias.clone()));
         }
-        let budget = chat_attempt_budget(slo_budget_ms, t0.elapsed()).unwrap_or_default();
-        let check = prompt_sizing::inspect(
-            &st.supervisor, target, managed_since, &payload, prompt_tokens_est, budget,
-        ).await;
+        let mut sizing_retry_idx = 0usize;
+        let check = loop {
+            let budget = chat_attempt_budget(slo_budget_ms, t0.elapsed()).unwrap_or_default();
+            let res = prompt_sizing::inspect(
+                &st.supervisor, target, managed_since, &payload, prompt_tokens_est, budget,
+            ).await;
+            if matches!(res, Err(prompt_sizing::SizingError::Unavailable)) {
+                if let Some(delay) = should_retry_transient_upstream(
+                    sizing_retry_idx,
+                    chat_attempt_budget(slo_budget_ms, t0.elapsed()),
+                ) {
+                    sizing_retry_idx += 1;
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            }
+            break res;
+        };
         let allowed = local_rpc_routes(&st, local_only);
         match check {
             Err(e) => return e.response(&request_id),
@@ -977,7 +1038,7 @@ pub(crate) async fn v1_chat_completions_handler(
     let mut last_url = String::new();
     let mut last_mode = "upstream_cotenant_proxy";
 
-    for (attempt_idx, attempt) in attempts.iter().enumerate() {
+    'attempts: for (attempt_idx, attempt) in attempts.iter().enumerate() {
         last_url = attempt.url.clone();
         last_mode = attempt.execution_mode;
 
@@ -1026,61 +1087,127 @@ pub(crate) async fn v1_chat_completions_handler(
         if let Some(ref wg) = workload_guard {
             wg.update_route(&attempt.node_id, &attempt.model);
         }
-        let Some(timeout) = chat_attempt_budget(slo_budget_ms, t0.elapsed()) else {
-            return (
-                StatusCode::GATEWAY_TIMEOUT,
-                Json(json!({
-                    "ok": false, "request_id": request_id,
-                    "error": "Chat deadline elapsed before dispatch.",
-                })),
-            ).into_response();
-        };
-        let mut out_req = st
-            .http_client
-            .post(&attempt.url)
-            .timeout(timeout)
-            .header("x-request-id", &request_id);
-        if let Some(tp) = headers.get("traceparent") {
-            out_req = out_req.header("traceparent", tp);
-        }
         let supports_usage = attempt.execution_mode == "managed_os_worker"
             && managed_target.as_ref().is_some_and(|target| matches!(target.engine,
                 process_supervisor::RealEngineKind::NativeRust |
                 process_supervisor::RealEngineKind::WslVllm | process_supervisor::RealEngineKind::WslSglang));
         let mut metered_payload = (wants_stream && supports_usage).then(|| payload.clone());
         let hide_usage = metered_payload.as_mut().is_some_and(models_and_sse::request_stream_usage);
-        let upstream_res = out_req
-            .json(metered_payload.as_ref().unwrap_or(&payload))
-            .send()
-            .await;
 
-        // Recheck after connecting and before exposing bytes or recording
-        // feedback. Never hold the synchronous supervisor lock across I/O.
-        if attempt.execution_mode == "managed_os_worker" {
-            let original = managed_target.as_ref().is_some_and(|target| {
-                st.supervisor.lock().unwrap_or_else(|p| p.into_inner()).route_still_current(target, managed_since)
-            });
-            // A failed connection returned no bytes. An unpinned request
-            // may still try a warm replica if its selected worker just died.
-            if (!original && (pinned_pid.is_some() || upstream_res.is_ok()))
-                || upstream_res.as_ref().is_ok_and(|r| r.url().as_str() != attempt.url)
-            {
-                return (StatusCode::CONFLICT, Json(json!({
-                    "ok": false, "request_id": request_id,
-                    "error": "Selected process or endpoint changed while connecting.",
-                }))).into_response();
-            }
-        } else if attempt.execution_mode == "quic_encrypted_peer_openai_tunnel"
-            && upstream_res.as_ref().is_ok_and(|response| {
-                response.url().as_str() != attempt.url
-                    || !st.mesh_hub.registry.openai_tunnel_peers().iter().any(|(id, base, peer)| {
+        // Bounded polite backoff retry (2 retries: 150ms, 400ms) on transient pre-header errors
+        // (`503 Loading/Busy`, `502`/`504`/`429`, or stale keep-alive / connect reset) so brief
+        // slot churn or QUIC tunnel stream hiccups never produce fast <200ms soak failures.
+        let mut transient_retry_idx = 0usize;
+        let upstream_res = loop {
+            if transient_retry_idx > 0 {
+                if attempt.execution_mode == "quic_encrypted_peer_openai_tunnel"
+                    && !st.mesh_hub.registry.openai_tunnel_peers().iter().any(|(id, base, peer)| {
                         id == &attempt.node_id && peer_allowed_for_privacy(peer, local_only)
                             && format!("{}/chat/completions", base.trim_end_matches('/')) == attempt.url
                     })
-            })
-        {
-            return prompt_sizing::SizingError::Changed.response(&request_id);
-        }
+                {
+                    if attempt_idx + 1 < attempts.len() {
+                        let mut eng = st.engine.lock().unwrap_or_else(|p| p.into_inner());
+                        eng.circuit_breakers.record_failure(&attempt.node_id, now_epoch_s());
+                        eng.peer_failovers_total = eng.peer_failovers_total.saturating_add(1);
+                        last_error_msg = "peer_route_changed".to_string();
+                        continue 'attempts;
+                    }
+                    return prompt_sizing::SizingError::Changed.response(&request_id);
+                }
+                if attempt.execution_mode == "managed_os_worker" {
+                    let still_ok = managed_target.as_ref().is_some_and(|target| {
+                        st.supervisor.lock().unwrap_or_else(|p| p.into_inner()).route_still_current(target, managed_since)
+                    });
+                    if !still_ok {
+                        if pinned_pid.is_none() && attempt_idx + 1 < attempts.len() {
+                            let mut eng = st.engine.lock().unwrap_or_else(|p| p.into_inner());
+                            eng.circuit_breakers.record_failure(&attempt.node_id, now_epoch_s());
+                            eng.peer_failovers_total = eng.peer_failovers_total.saturating_add(1);
+                            last_error_msg = "managed_worker_route_changed".to_string();
+                            continue 'attempts;
+                        }
+                        return (StatusCode::CONFLICT, Json(json!({
+                            "ok": false, "request_id": request_id,
+                            "error": "Selected process or endpoint changed while retrying.",
+                        }))).into_response();
+                    }
+                }
+            }
+            let Some(timeout) = chat_attempt_budget(slo_budget_ms, t0.elapsed()) else {
+                return (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    Json(json!({
+                        "ok": false, "request_id": request_id,
+                        "error": "Chat deadline elapsed before dispatch.",
+                    })),
+                ).into_response();
+            };
+            let mut out_req = st
+                .http_client
+                .post(&attempt.url)
+                .timeout(timeout)
+                .header("x-request-id", &request_id);
+            if let Some(tp) = headers.get("traceparent") {
+                out_req = out_req.header("traceparent", tp);
+            }
+            let res = out_req
+                .json(metered_payload.as_ref().unwrap_or(&payload))
+                .send()
+                .await;
+
+            // Recheck after connecting and before exposing bytes, retrying, or recording
+            // feedback. Never hold the synchronous supervisor lock across I/O.
+            let mut worker_still_original = true;
+            if attempt.execution_mode == "managed_os_worker" {
+                worker_still_original = managed_target.as_ref().is_some_and(|target| {
+                    st.supervisor.lock().unwrap_or_else(|p| p.into_inner()).route_still_current(target, managed_since)
+                });
+                // A failed connection returned no bytes. An unpinned request
+                // may still try a warm replica if its selected worker just died.
+                if (!worker_still_original && (pinned_pid.is_some() || res.is_ok()))
+                    || res.as_ref().is_ok_and(|r| r.url().as_str() != attempt.url)
+                {
+                    return (StatusCode::CONFLICT, Json(json!({
+                        "ok": false, "request_id": request_id,
+                        "error": "Selected process or endpoint changed while connecting.",
+                    }))).into_response();
+                }
+            } else if attempt.execution_mode == "quic_encrypted_peer_openai_tunnel"
+                && res.as_ref().is_ok_and(|response| {
+                    response.url().as_str() != attempt.url
+                        || !st.mesh_hub.registry.openai_tunnel_peers().iter().any(|(id, base, peer)| {
+                            id == &attempt.node_id && peer_allowed_for_privacy(peer, local_only)
+                                && format!("{}/chat/completions", base.trim_end_matches('/')) == attempt.url
+                        })
+                })
+            {
+                return prompt_sizing::SizingError::Changed.response(&request_id);
+            }
+
+            let should_retry_now = match &res {
+                Ok(resp) => {
+                    let sc = StatusCode::from_u16(resp.status().as_u16())
+                        .unwrap_or(StatusCode::BAD_GATEWAY);
+                    is_transient_upstream_retryable_status(sc)
+                }
+                Err(err) => {
+                    worker_still_original && is_transient_upstream_transport_error(err)
+                }
+            };
+            if should_retry_now {
+                if let Some(delay) = should_retry_transient_upstream(
+                    transient_retry_idx,
+                    chat_attempt_budget(slo_budget_ms, t0.elapsed()),
+                ) {
+                    drop(res);
+                    transient_retry_idx += 1;
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            }
+            break res;
+        };
 
         match upstream_res {
             Ok(resp) => {

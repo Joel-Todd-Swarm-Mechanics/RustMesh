@@ -310,6 +310,7 @@ fn resolve_default_ota_binary_for_target(
     let kit_arch_name = format!("rustmesh-node-{arch_norm}{ext}");
     let plain_name = format!("rustmesh-node{ext}");
 
+    let mut best_staged: Option<PathBuf> = None;
     for root in allowed_roots {
         let mut cands = vec![
             root.join(&staged_name),
@@ -325,23 +326,44 @@ fn resolve_default_ota_binary_for_target(
         cands.push(root.join("usb-kit").join(os_norm).join(&plain_name));
         for cand in cands {
             if cand.is_file() && candidate_matches_ota_platform(&cand, os_norm, arch_norm) {
-                return cand;
+                best_staged = Some(cand);
+                break;
             }
+        }
+        if best_staged.is_some() {
+            break;
         }
     }
 
+    // For same-OS/same-arch peers, prefer the Hub's freshly installed sibling `rustmesh-node`
+    // whenever it lives inside `allowed_roots` and is newer than a stale cached `releases/` copy.
     if os_norm == normalize_ota_os(std::env::consts::OS)
         && arch_norm == normalize_ota_arch(std::env::consts::ARCH)
     {
         if let Ok(cur) = std::env::current_exe() {
             if let Some(sib) = cur.parent().map(|d| d.join(&plain_name)) {
                 if sib.is_file() && candidate_matches_ota_platform(&sib, os_norm, arch_norm) {
-                    return sib;
+                    let sib_in_roots = std::fs::canonicalize(&sib)
+                        .ok()
+                        .is_some_and(|cs| allowed_roots.iter().any(|r| cs.starts_with(r)));
+                    match (&best_staged, sib_in_roots) {
+                        (None, _) => return sib,
+                        (Some(staged), true) => {
+                            let sib_mtime = std::fs::metadata(&sib).and_then(|m| m.modified()).ok();
+                            let staged_mtime =
+                                std::fs::metadata(staged).and_then(|m| m.modified()).ok();
+                            if sib_mtime > staged_mtime {
+                                return sib;
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
     }
-    PathBuf::from(staged_name)
+
+    best_staged.unwrap_or_else(|| PathBuf::from(staged_name))
 }
 
 fn validate_and_confine_ota_binary(

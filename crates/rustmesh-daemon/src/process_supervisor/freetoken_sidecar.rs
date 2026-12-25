@@ -10,7 +10,7 @@ use super::discovery::{candidate_lmstudio_model_roots, resolve_binary_path};
 type WslCacheSlot = Option<(Instant, Option<String>, Option<String>)>;
 type WslDistroReadySlot = Option<(Instant, String, bool)>;
 type WslFtCliReadyMap = BTreeMap<(String, String), (Instant, Option<String>)>;
-type WslNamedCliReadyMap = BTreeMap<(String, String, String), (Instant, bool)>;
+type WslNamedCliReadyMap = BTreeMap<(String, String, String), (Instant, Option<String>)>;
 type SidecarCacheMap = BTreeMap<String, (Instant, Option<(String, String)>)>;
 type ModelBytesCacheMap = BTreeMap<String, (Instant, Option<u64>)>;
 
@@ -265,49 +265,51 @@ exit 1"#;
     cli
 }
 
-/// Zero-subprocess fast read of cached WSL2 named engine binary availability (`betelgeuse`, `strata`, etc.).
-/// Never assumes availability solely because WSL2 is installed.
-pub fn cached_wsl2_cli_ready(wsl_bin: Option<&str>, distro: &str, bin_name: &str) -> bool {
-    let Some(bin) = wsl_bin.filter(|_| cfg!(target_os = "windows")) else {
-        return false;
-    };
+/// Zero-subprocess fast read of a cached WSL2 named engine binary path (`betelgeuse`, `strata`,
+/// `warpgrid`, etc.). Returns `None` on cache miss or when absent inside the distro.
+pub fn cached_wsl2_cli_path(wsl_bin: Option<&str>, distro: &str, bin_name: &str) -> Option<String> {
+    let bin = wsl_bin.filter(|_| cfg!(target_os = "windows"))?;
     let clean_distro = distro.trim();
     let clean_bin = bin_name.trim();
     if clean_distro.is_empty() || clean_bin.is_empty() {
-        return false;
+        return None;
     }
-    if let Ok(guard) = wsl_named_cli_ready_cache().lock() {
-        if let Some((ts, ready)) = guard.get(&(
-            bin.to_string(),
-            clean_distro.to_string(),
-            clean_bin.to_string(),
-        )) {
-            if ts.elapsed() < Duration::from_secs(300) {
-                return *ready;
-            }
-        }
+    let guard = wsl_named_cli_ready_cache().lock().ok()?;
+    let (ts, resolved) = guard.get(&(
+        bin.to_string(),
+        clean_distro.to_string(),
+        clean_bin.to_string(),
+    ))?;
+    if ts.elapsed() < Duration::from_secs(300) {
+        resolved.clone()
+    } else {
+        None
     }
-    false
+}
+
+/// Zero-subprocess fast read of cached WSL2 named engine binary availability (`betelgeuse`, `strata`,
+/// `warpgrid`, etc.). Never assumes availability solely because WSL2 is installed.
+pub fn cached_wsl2_cli_ready(wsl_bin: Option<&str>, distro: &str, bin_name: &str) -> bool {
+    cached_wsl2_cli_path(wsl_bin, distro, bin_name).is_some()
 }
 
 /// Verifies (cached 300s, non-interactive `stdin=null`, bounded 2.5s timeout) that a named engine
-/// binary (`betelgeuse`, `strata`, etc.) is actually installed inside the target WSL2 distro.
-pub fn probe_wsl2_cli_ready(wsl_bin: Option<&str>, distro: &str, bin_name: &str) -> bool {
-    let Some(bin) = wsl_bin else {
-        return false;
-    };
+/// binary (`betelgeuse`, `strata`, `warpgrid`, etc.) is installed inside the target WSL2 distro
+/// and returns its resolved Linux path.
+pub fn resolve_wsl2_cli_path(wsl_bin: Option<&str>, distro: &str, bin_name: &str) -> Option<String> {
+    let bin = wsl_bin?;
     if !cfg!(target_os = "windows") || !probe_wsl2_distro_ready(Some(bin)) {
-        return false;
+        return None;
     }
     let clean_distro = distro.trim();
     let clean_bin = bin_name.trim();
-    if clean_distro.is_empty()
+    if !super::is_safe_wsl_distro(clean_distro)
         || clean_bin.is_empty()
         || !clean_bin
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
     {
-        return false;
+        return None;
     }
     let cache_key = (
         bin.to_string(),
@@ -315,56 +317,42 @@ pub fn probe_wsl2_cli_ready(wsl_bin: Option<&str>, distro: &str, bin_name: &str)
         clean_bin.to_string(),
     );
     if let Ok(guard) = wsl_named_cli_ready_cache().lock() {
-        if let Some((ts, ready)) = guard.get(&cache_key) {
-            if ts.elapsed() < Duration::from_secs(300) {
-                return *ready;
+        if let Some((ts, resolved)) = guard.get(&cache_key) {
+            let ttl = if resolved.is_some() {
+                Duration::from_secs(300)
+            } else {
+                Duration::from_secs(15)
+            };
+            if ts.elapsed() < ttl {
+                return resolved.clone();
             }
         }
     }
     let shell_probe = format!(
-        "PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\" command -v {clean_bin} >/dev/null 2>&1"
+        "PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\" command -v {clean_bin} 2>/dev/null"
     );
     let mut cmd = std::process::Command::new(bin);
-    cmd.args(["-d", clean_distro, "--", "sh", "-c", &shell_probe])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let ready = match cmd.spawn() {
-        Ok(mut child) => {
-            let start = Instant::now();
-            let mut ok = false;
-            loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => {
-                        ok = status.success();
-                        break;
-                    }
-                    Ok(None) if start.elapsed() < Duration::from_millis(2_500) => {
-                        std::thread::sleep(Duration::from_millis(25));
-                    }
-                    _ => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break;
-                    }
-                }
-            }
-            ok
-        }
-        Err(_) => false,
-    };
+    cmd.args(["-d", clean_distro, "--", "sh", "-c", &shell_probe]);
+    // Cold WSL2 VM startup routinely takes 6–12s on Windows (e.g. VirtioProxy fallback);
+    // allow 15s off the Tokio thread so valid installs in `~/.local/bin` are never falsely missed.
+    let resolved = bounded_wsl_probe(&mut cmd, Duration::from_millis(15_000))
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.starts_with('/') && s.len() <= 4096 && !s.chars().any(char::is_control));
     if let Ok(mut guard) = wsl_named_cli_ready_cache().lock() {
         if guard.len() > 64 {
             guard.clear();
         }
-        guard.insert(cache_key, (Instant::now(), ready));
+        guard.insert(cache_key, (Instant::now(), resolved.clone()));
     }
-    ready
+    resolved
+}
+
+/// Verifies (cached 300s, non-interactive `stdin=null`, bounded 2.5s timeout) that a named engine
+/// binary (`betelgeuse`, `strata`, `warpgrid`, etc.) is actually installed inside the target WSL2 distro.
+pub fn probe_wsl2_cli_ready(wsl_bin: Option<&str>, distro: &str, bin_name: &str) -> bool {
+    resolve_wsl2_cli_path(wsl_bin, distro, bin_name).is_some()
 }
 
 /// Parses UTF-16LE or UTF-8 `wsl --list --quiet` stdout and returns `true` only when at least one

@@ -35,13 +35,18 @@ pub(crate) async fn peers_remote_serve_handler(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .map(str::to_string)
     {
-        let p = Path::new(hub_path);
-        if let Some(parent) = p.parent().filter(|d| d.is_dir()) {
-            v2_features::register_and_persist_model_dir(&st, parent.to_path_buf());
-        } else if p.is_dir() {
-            v2_features::register_and_persist_model_dir(&st, p.to_path_buf());
-        }
+        let st_reg = st.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let p = Path::new(&hub_path);
+            if let Some(parent) = p.parent().filter(|d| d.is_dir()) {
+                v2_features::register_and_persist_model_dir(&st_reg, parent.to_path_buf());
+            } else if p.is_dir() {
+                v2_features::register_and_persist_model_dir(&st_reg, p.to_path_buf());
+            }
+        })
+        .await;
     }
     // Enforce live peer thermal threshold + sticky Schmitt-trigger cooldown latch before remote-serving
     if let Some(target_peer) = st
@@ -408,8 +413,41 @@ pub(crate) async fn local_gguf_catalog_handler(State(st): State<DaemonState>) ->
 pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -> Json<Value> {
     let tel = st.telemetry_rx.borrow().clone();
     let hub_id = st.mesh_hub.identity.node_id.clone();
-    let local_node = local_workstation_mesh_node(&hub_id, &tel);
+    // Compute Hub hardware metrics purely in-memory without invoking `local_workstation_mesh_node()`
+    // (which scans PATH/WinGet/LOCALAPPDATA every 30s for `available_engines`, a field unused here).
+    let hub_class = rustmesh_hw::classify_accelerator(
+        &tel.gpu_device_name,
+        tel.total_vram_mib,
+        std::env::consts::OS,
+    );
+    let hub_est = rustmesh_hw::estimate_hardware_performance(
+        hub_class,
+        &tel.gpu_device_name,
+        tel.total_vram_mib,
+        std::env::consts::OS,
+    );
+    let hub_hostname = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "rustmesh-hub".to_string());
+    let hub_os_family = std::env::consts::OS;
+    let hub_arch = std::env::consts::ARCH;
+    let hub_total_vram_mib = tel.total_vram_mib;
+    let hub_usable_vram_mib = tel.free_vram_mib;
+    let hub_fp16_tflops = hub_est.fp16_tflops;
+    let hub_mem_bw_gbps = hub_est.mem_bandwidth_gbps;
     let peers = st.mesh_hub.registry.list_peers();
+
+    let sup_vram_arc = Arc::clone(&st.supervisor);
+    let own_hub_vram_mib = tokio::task::spawn_blocking(move || {
+        sup_vram_arc
+            .lock()
+            .map(|s| s.active_local_estimated_vram_mib())
+            .unwrap_or(0)
+    })
+    .await
+    .unwrap_or(0);
 
     let (vq_map, radix_hit_ratio, radix_has_obs): (BTreeMap<String, (u64, f64, u64)>, f64, bool) = {
         let eng = st.engine.lock().unwrap_or_else(|p| p.into_inner());
@@ -425,6 +463,17 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
             eng.radix_kv_tree.cached_block_count() > 0,
         )
     };
+    let active_counts_by_node: BTreeMap<String, u64> = st
+        .workloads
+        .lock()
+        .map(|w| {
+            let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+            for entry in w.in_flight.values() {
+                *counts.entry(entry.routed_node.clone()).or_insert(0) += 1;
+            }
+            counts
+        })
+        .unwrap_or_default();
     let sticky_hit_opt: Option<f64> = st.sticky_kv_slots.lock().ok().and_then(|s| {
         let tot = s.total_hits.saturating_add(s.total_misses);
         if tot > 0 {
@@ -444,13 +493,13 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
     };
 
     let healthy_peers: Vec<_> = peers.iter().filter(|p| p.last_tunnel_error.is_none()).collect();
-    let total_vram_mib: u64 = local_node.total_vram_or_uma_mib
+    let total_vram_mib: u64 = hub_total_vram_mib
         + healthy_peers.iter().map(|p| p.node.total_vram_or_uma_mib).sum::<u64>();
-    let usable_vram_mib: u64 = local_node.usable_vram_mib
+    let usable_vram_mib: u64 = hub_usable_vram_mib
         + healthy_peers.iter().map(|p| p.node.usable_vram_mib).sum::<u64>();
-    let total_tflops: f64 = local_node.fp16_tflops
+    let total_tflops: f64 = hub_fp16_tflops
         + healthy_peers.iter().map(|p| p.node.fp16_tflops).sum::<f64>();
-    let total_bw_gbps: f64 = local_node.mem_bandwidth_gbps
+    let total_bw_gbps: f64 = hub_mem_bw_gbps
         + healthy_peers.iter().map(|p| p.node.mem_bandwidth_gbps).sum::<f64>();
 
     let pct = |num: f64, den: f64| -> f64 {
@@ -466,12 +515,12 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
         std::env::consts::OS,
         hub_tune.supports_unified_memory_zero_copy,
     );
-    let hub_display = friendly_node_display_name(&hub_id, &local_node.hostname);
+    let hub_display = friendly_node_display_name(&hub_id, &hub_hostname);
     let mut topology_nodes: Vec<Value> = Vec::new();
     let (hub_turns, hub_tps, hub_hits) = vq_map.get(&hub_id).copied().unwrap_or((0, 0.0, 0));
     let hub_pcie_disp = {
         let lbl = st.hub_pcie_power.pcie_label_live(tel.live_pcie_gen, tel.live_pcie_width);
-        if lbl == "n/a" && local_node.os_family.eq_ignore_ascii_case("macos") {
+        if lbl == "n/a" && hub_os_family.eq_ignore_ascii_case("macos") {
             "Apple Metal UMA".to_string()
         } else {
             lbl
@@ -479,7 +528,7 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
     };
     let hub_pwr_disp = {
         let pwr = st.hub_pcie_power.power_label();
-        if pwr == "n/a" && local_node.os_family.eq_ignore_ascii_case("macos") {
+        if pwr == "n/a" && hub_os_family.eq_ignore_ascii_case("macos") {
             "Apple UMA SoC".to_string()
         } else {
             pwr
@@ -489,10 +538,10 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
         "node_id": hub_id,
         "display_name": hub_display,
         "role": "hub",
-        "hostname": local_node.hostname,
-        "os_family": local_node.os_family,
-        "arch": local_node.arch,
-        "gpu_model": local_node.gpu_model,
+        "hostname": hub_hostname,
+        "os_family": hub_os_family,
+        "arch": hub_arch,
+        "gpu_model": tel.gpu_device_name,
         "vram_guard_label": hub_vram_guard_label,
         "remote_addr": st.configured_http_bind,
         "connection_route": "local_hub",
@@ -501,13 +550,13 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
         "stale": false,
         "heartbeat_age_s": 0,
         "gpus": tel.local_gpus,
-        "total_vram_mib": local_node.total_vram_or_uma_mib,
-        "usable_vram_mib": local_node.usable_vram_mib,
-        "vram_share_pct": pct(local_node.total_vram_or_uma_mib as f64, total_vram_mib as f64),
-        "tflops_share_pct": pct(local_node.fp16_tflops, total_tflops),
-        "bw_share_pct": pct(local_node.mem_bandwidth_gbps, total_bw_gbps),
-        "fp16_tflops": local_node.fp16_tflops,
-        "mem_bandwidth_gbps": local_node.mem_bandwidth_gbps,
+        "total_vram_mib": hub_total_vram_mib,
+        "usable_vram_mib": hub_usable_vram_mib,
+        "vram_share_pct": pct(hub_total_vram_mib as f64, total_vram_mib as f64),
+        "tflops_share_pct": pct(hub_fp16_tflops, total_tflops),
+        "bw_share_pct": pct(hub_mem_bw_gbps, total_bw_gbps),
+        "fp16_tflops": hub_fp16_tflops,
+        "mem_bandwidth_gbps": hub_mem_bw_gbps,
         "rtt_ms": 0.0,
         "link_gbps": 0.0,
         "gpu_sampled_at_epoch_ms": tel.sampled_at_epoch_ms,
@@ -518,12 +567,12 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
             && !tel.telemetry_source.starts_with("os_native_")).then_some(tel.gpu_util_pct),
         "pcie_link": hub_pcie_disp,
         "power_limit": hub_pwr_disp,
-        "warm_models": local_node.warm_models,
+        "warm_models": tel.warm_residents,
         "wddm_spill_risk": tel.wddm_spill_risk,
         "external_heavy_load": tel.external_heavy_load,
         "external_vram_mib": tel.external_vram_mib,
         "turns_served": hub_turns,
-        "active_requests": st.workloads.lock().map(|w| w.active_count_for_node(&hub_id)).unwrap_or(0),
+        "active_requests": active_counts_by_node.get(&hub_id).copied().unwrap_or(0),
         "ema_decode_tok_s": (hub_tps * 10.0).round() / 10.0,
         "prefix_hits": hub_hits,
     }));
@@ -573,13 +622,17 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
         ));
     }
 
-    let own_hub_vram_mib = st
-        .supervisor
-        .lock()
-        .map(|s| s.active_local_estimated_vram_mib())
-        .unwrap_or(0);
+    let hub_tel_valid = super::patrol::has_valid_hub_gpu_telemetry(
+        tel.total_vram_mib,
+        tel.gpu_temp_c,
+        tel.free_vram_mib,
+        tel.external_vram_mib,
+    );
     if tel.wddm_spill_risk
-        && (own_hub_vram_mib == 0 || tel.external_vram_mib >= 3_072 || tel.free_vram_mib < 768)
+        && hub_tel_valid
+        && ((own_hub_vram_mib == 0 && (tel.external_vram_mib >= 2_048 || tel.free_vram_mib < 768))
+            || tel.external_vram_mib >= 3_072
+            || tel.free_vram_mib < 768)
     {
         mem_pressure_penalty += 25.0;
         raw_advisories.push((
@@ -725,7 +778,7 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
             "openai_tunnel": p.local_openai_tunnel_base_url,
             "turns_served": pturns,
             "active_requests": p.active_requests.max(
-                st.workloads.lock().map(|w| w.active_count_for_node(&p.node.node_id)).unwrap_or(0) as u32
+                active_counts_by_node.get(&p.node.node_id).copied().unwrap_or(0) as u32
             ),
             "ema_decode_tok_s": (ptps * 10.0).round() / 10.0,
             "prefix_hits": phits,

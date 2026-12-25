@@ -7,7 +7,7 @@
 Turn mixed desktops, homelab servers, laptops, and Apple Silicon Macs into one encrypted compute pool behind a single local OpenAI-compatible gateway, native orchestration API (`http://127.0.0.1:11435`), and built-in MCP server, with a native 60 FPS desktop control plane.
 
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org)
-[![Version](https://img.shields.io/badge/version-2.3.0-0ea5e9?style=flat-square)](https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases)
+[![Version](https://img.shields.io/badge/version-2.4.0-0ea5e9?style=flat-square)](https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-22c55e?style=flat-square)](LICENSE)
 [![Hardware Verified](https://img.shields.io/badge/live--verified-18%20GPUs%20%7C%207%20OSes-8b5cf6?style=flat-square)](docs/PROVEN_COMPATIBILITY_MATRIX.md)
 
@@ -73,7 +73,7 @@ Most local AI tools assume one machine (`Ollama`, `LM Studio`), require homogene
 | **5** | **Autonomous Self-Healing + Optional Local Diagnostic LLM** | Deterministic Rust patrol monitors thermals, stalls, and dropped peers (`1. Observe -> 2. Diagnose -> 3. Gate -> 4. Verify`) with SSH/WinRM/Tailscale/WOL recovery. Opt in to the compact `1.7B Q8_0` diagnostic specialist (`0 MB` idle VRAM, wakes in `~174 ms`, or pin any local GGUF) behind `<telemetry_json>` prompt-injection fencing and a deterministic Rust precondition gate (`100%` execution safety, `88.3-93.3%` `Pass^2`). |
 | **6** | **Co-Tenant GPU Shielding & Schmitt-Trigger Thermal Latches** | Lock-free `<50 us` in-process NVML / ROCm / DRM / Metal telemetry protects active training runs or games on the Hub GPU, enforces thermal cooldown hysteresis latches, and arbitrates multi-project VRAM leases without evicting external workloads. |
 | **7** | **Lock-Minimized Supervisor + Offline Black-Box Flight Recorder** | Lock-minimized worker spawns (`0` Tokio event-loop stalls under load) paired with a non-blocking `<500 ns` rotated JSONL flight recorder across all 7 subsystems. `rustmesh-node telemetry-analyze` diagnoses stalls, drops, and bottlenecks **100% offline**, and Studio pulls peer logs over QUIC in one click. |
-| **8** | **Multi-Engine Supervision, App Updates & Signed Multi-OS OTA** | Orchestrates `llama.cpp`, `Betelgeuse`, `Strata`, `FreeToken`, `Magnitude`, `ik_llama.cpp`, `chonk.cpp`, `MLX`, `vLLM`, and `SGLang` out-of-process with OS zero-orphan guards (`JobObject`, `PR_SET_PDEATHSIG`, `killpg`), speculative speed micro-gates (`< 1.03x`), in-app GitHub Release update checks + SHA-256 staging (`/v1/rustmesh/app/updates`), and Ed25519 + BLAKE3 signed peer OTA rollback. |
+| **8** | **Multi-Engine Supervision, App Updates & Signed Multi-OS OTA** | Orchestrates `llama.cpp` (`b13709`), `WarpGrid` (`v0.11.1`, loopback-only), `Betelgeuse` (`v0.10.1`), `Strata` (`v0.2.42`), `FreeToken`, `Magnitude` (`0.3.52`), `ik_llama.cpp`, `chonk.cpp`, `MLX`, `vLLM`, and `SGLang` out-of-process with OS zero-orphan guards (`JobObject`, `PR_SET_PDEATHSIG`, `killpg`), speculative speed micro-gates (`< 1.03x`), rate-limit-resilient engine update checks, in-app GitHub Release checks + SHA-256 staging (`/v1/rustmesh/app/updates`), and Ed25519 + BLAKE3 signed peer OTA rollback. |
 
 ```mermaid
 flowchart LR
@@ -97,12 +97,14 @@ Multi-GPU scaling behaves differently depending on workload shape, so we report 
 
 | Mode & Hardware | Transport / Engine | Model | Measured Live Result |
 | :--- | :--- | :--- | :--- |
-| **3-GPU Simultaneous Pool** (`4090 + 3090 + 3070M`) | Loopback + 1 GbE + Wi-Fi 6 QUIC tunnels (`b13633`) | `Gemma4-26B` + `Gemma4-12B` + `MiniCPM5-2B` | **`595.0 tok/s` peak combined** (`224.4` + `130.2` + `240.4 tok/s`, `+16.0%` vs `b13525`, `0` misroutes) |
-| **2-Machine Cooperative Split** (`4090 + 3090`, 48 GB) | 1 GbE Direct (`0.40 ms` RTT, Mutual-Ed25519 QUIC RPC `b13633`) | `Qwen4-35B-A3B` (`29.8 GB`, exceeds single 24 GB card) | **`62.5 tok/s` avg / `77.7 tok/s` peak decode** (`+16.4%` avg / `+44.6%` peak vs `b13525`) |
-| **2-Machine 122B Hybrid Split** (`4090 + 3090 + 192 GB RAM`) | 1 GbE Direct (`0.56 ms` RTT, static zero-ping-pong tail) | `Ornith-1.5-122B` (`41.5 GB`, 45/49 layers on GPU) | **`51.2 tok/s` decode** / **`47.2 tok/s` prefill** (`+30%` vs 1 GPU) |
+| **3-GPU Simultaneous Pool** (`4090 + 3090 + 3070M`) | Loopback + 1 GbE + Wi-Fi 6 QUIC tunnels (`b13709` / `b13633`) | `Loyal-Puli-30B Q4_K_M` + `Gemma4-12B Q4_K_M` + `MiniCPM5-2B Q4_K_M` (`45m` 6-stream soak) / `Gemma4-26B` peak burst | **`471.1 avg / 763.9 peak tok/s`** (`1,261/1,263`, `99.84%`, `322,655` tokens over `45m`; `595.0 tok/s` 3-stream peak burst) |
+| **2-Machine 95B Cooperative Split** (`4090 + 3090`, 48 GB) | 1 GbE Direct (`0.27-0.57 ms` RTT, Mutual-Ed25519 QUIC RPC `b13709`, `q8_0` KV) | `Mistral-5-Nano-95B-A7B-Unbound` (`IQ2_M`, `32.82 GB`, exceeds single 24 GB card) | **`70.8 avg / 77.9 peak tok/s` decode** / **`62.2 avg / 88.6 peak tok/s` prefill** (`83/83`, `100%` over `20m` soak, `62.7s` load, `0` event-loop stalls) |
+| **2-Machine 35B Cooperative Split** (`4090 + 3090`, 48 GB) | 1 GbE Direct (`0.24-0.40 ms` RTT, Mutual-Ed25519 QUIC RPC `b13709` / `b13633`, `q8_0` KV) | `Qwen4-35B-A3B` (`UD-IQ4_XS`, `29.8 GB`, exceeds single 24 GB card) | **`60.9-62.5 tok/s` avg / `69.4-77.7 tok/s` peak decode** (`+16.4%` avg / `+44.6%` peak vs `b13525`) |
+| **2-Machine 122B Hybrid Split** (`4090 + 3090 + 192 GB RAM`) | 1 GbE Direct (`0.56 ms` RTT, static zero-ping-pong tail) | `Ornith-1.5-122B` (`UD-Q2_K_XL`, `41.5 GB`, 45/49 layers on GPU) | **`51.2 tok/s` decode** / **`47.2 tok/s` prefill** (`+30%` vs 1 GPU) |
 | **2-Mac Apple Silicon Split** (`M4 16 GB + M6 16 GB`) | 1 GbE (`0.82 ms` RTT, BW-matched `58,42` Metal 4 split) | `Gemma-4-26B-A4B` (`16.0 GiB`, exceeds single 16 GB Mac) | **`23.0 tok/s` decode** / **`63.0 tok/s` prefill** (`68%/68%` GPU util) |
-| **Single RTX 4090 + DDR5** (Native FreeToken `q*`) | Loopback `b13633` / `b13525` (no WSL2, 8 P-core co-execution) | `Nemotron-74B` (`36.4 GB`) / `DeepSeek-V4-Flash 284B` (`80.8 GiB`) | **`32.6-46.1 tok/s`** (74B) / **`24.3 tok/s`** (284B, `18.7s` load) |
-| **1M Context Host-RAM KV Spill** (`RTX 4090 + DDR5`) | Loopback `b13633` (`--no-kv-offload`, `q8_0` KV) | `Qwythos-9B` at `1,048,576` tokens | **`33.1 tok/s` decode** / **`311.9 tok/s` prefill** (`+9.2%` vs `b13525`) |
+| **Single RTX 4090 Multi-Engine** (`b13709` / `Betelgeuse v0.10.1`) | Loopback (`q8_0` / `f8_e4m3` KV) | `Loyal-Puli-30B-Q4_K_M` (`17.92 GB`) | **`40.8 tok/s` avg / `44.1 peak`** (`1,286.6 tok/s` prefill on `b13709`) · **`35.6-37.0 tok/s`** (`Betelgeuse v0.10.1`, `f8_e4m3` KV) |
+| **Single RTX 4090 + DDR5** (Native FreeToken `q*`) | Loopback `b13633` / `b13525` (no WSL2, 8 P-core co-execution) | `Nemotron-74B` (`UD-Q3_K_XL`, `36.4 GB`) / `DeepSeek-V4-Flash 284B` (`ds4-Q2`, `80.8 GiB`) | **`32.6-46.1 tok/s`** (74B) / **`24.3 tok/s`** (284B, `18.7s` load) |
+| **1M Context Host-RAM KV Spill** (`RTX 4090 + DDR5`) | Loopback `b13709` / `b13633` (`--no-kv-offload`, `q8_0` KV) | `Loyal-Puli-30B Q4_K_M` / `Qwythos-9B Q4_K_M` at `1,048,576` tokens | **`19.8 avg / 22.4 peak tok/s`** (`30B`, `4/4` zero-OOM on `b13709`) · **`33.1 tok/s`** (`9B`, `311.9` prefill) |
 | **2x RTX 5090 64 GB Split** (Blackwell `sm_120`) | Mutual-Ed25519 QUIC + `ggml-rpc` (`50/50`) | `Llama-3.3-70B Q4_K_M` (`42.5 GB`) | **`32.2 tok/s` decode** / **`483.1 tok/s` prefill** |
 | **Datacenter Single-Node** (`B300 288 GB` / `H200 141 GB`) | Loopback (`b13435`, MoE auto-spec) | `Gemma-4-26B MXFP4` / `Llama-4-Scout 109B` | **`226.5 tok/s`** (26B on H200) / **`113.0 tok/s`** (109B on H200) |
 
@@ -134,10 +136,12 @@ Multi-GPU scaling behaves differently depending on workload shape, so we report 
 </table>
 
 <details>
-<summary><strong>Full 18-GPU / 7-OS ledger, PCI IDs, VBIOS versions &amp; 12-minute 3-cycle soak metrics</strong></summary>
+<summary><strong>Full 18-GPU / 7-OS ledger, PCI IDs, VBIOS versions &amp; v2.4.0 multi-hour live soak metrics</strong></summary>
 
 - **18 live-verified physical GPUs across 7 OSes:** `B300 SXM6`, `H200 SXM`, `RTX PRO 6000`, `RTX PRO 4500`, `2x RTX 5090`, `H100 PCIe`, `L40S`, `L4`, `RTX 4090`, `RTX A6000`, `2x A100-SXM4-40GB`, `RTX 3090`, `RTX 3070M`, `Tesla V100`, `Tesla T4`, `Tesla P4`, `Intel UHD 770 Xe-LP Vulkan` (incl. cross-vendor CUDA+Vulkan RPC), and bare-metal `Apple M4` + `Apple M6 (Metal 4)` across Windows 11, Windows Server 2022, Ubuntu 24.04/22.04 (`x86_64` + `ARM64`), Debian 12, Rocky 9 SELinux, and macOS 27.2/27.3.
-- **Continuous 3-cycle multi-GPU soak (`12m 22s`, `7,059` HTTP requests) + `llama.cpp b13633` 8-topology fleet shakeout:** `132/132` soak inference requests (`100%`), `0` misroutes, `24/24` shared-prefix KV cache hits, `0` Tokio stalls (`> 50 ms`), `0` slow control-plane HTTP alerts, `0` peer disconnects, `0` memory leak (`36.6 -> 36.4 MiB` daemon RSS), and full `b13633` verification across single-GPU (`217.7 tok/s`), 3-GPU simultaneous (`595.0 tok/s`), 2-machine wired split (`62.5 avg / 77.7 peak tok/s`), 3-machine mixed Ethernet+Wi-Fi split (`9.11 tok/s`), FreeToken `q*` `74B`/`284B`, `1M` Host-RAM KV (`33.1 tok/s`), OpenAPI 3.1 (`89` paths), MCP (`7` tools), and `1.7B` diagnostic model (`411 ms`).
+- **`v2.4.0` multi-hour live stability & telemetry proof (`llama.cpp b13709` across all 3 lab rigs):**
+  - **45-minute 6-stream 3-GPU simultaneous soak (`RTX 4090 + RTX 3090 + RTX 3070M`):** `1,261/1,263` (`99.84%`), `322,655` generated tokens (`471.1 avg / 763.9 peak tok/s` aggregate decode), `100%` on `RTX 4090` (`304/304`) and `RTX 3090` (`497/497`, `0` QUIC packet loss), plus verified automatic thermal protection and failover when the mobile `RTX 3070M` reached `86-87C`.
+  - **38.5-minute clean final soak (`20m` 2-PC `Mistral-5-Nano-95B IQ2_M` QUIC split + `15m` 5-stream multi-GPU pool + `7` concurrent 100-request control-plane storms):** **`545/545` (`100.0%`) inference completions** (`139,520` tokens, `70.8 avg / 77.9 peak tok/s` on 95B split), **`700/700` (`100.0%`) storm requests** (`2,273-3,226 req/s`, `p99 29-42 ms`), **`0` Tokio event-loop stalls (`> 50 ms`) across `4,610` ticks (`max_lag 17 ms`, `livez_max 131 us`)**, **`0` slow control-plane HTTP requests across `4,092` calls**, and verified live Hub thermal auto-yield (`74C`) + automatic cool-down resume (`43C`) with `0` dropped turns.
 - Full hardware ledger: [docs/PROVEN_COMPATIBILITY_MATRIX.md](docs/PROVEN_COMPATIBILITY_MATRIX.md).
 
 </details>

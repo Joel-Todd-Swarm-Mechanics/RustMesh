@@ -826,17 +826,29 @@ fn pcie_m2_bifurcation_and_active_qstar_worker_never_trigger_false_patrol_alerts
 
     // 3. Active pinned RustMesh q* large-MoE worker holding 91% VRAM (2.8 GB free, 600 MiB DWM):
     //    must NOT trigger false WDDM patrol alarms or retire_idle_workers failure loops!
-    assert!(!is_actionable_hub_wddm_patrol_risk(true, 1, false, 600, 2_860));
+    assert!(!is_actionable_hub_wddm_patrol_risk(true, 1, false, 600, 2_860, 24_564, 58));
     // Actionable cases MUST still trigger:
-    assert!(is_actionable_hub_wddm_patrol_risk(true, 0, false, 21_500, 2_800)); // pure external training
-    assert!(is_actionable_hub_wddm_patrol_risk(true, 1, true, 600, 2_800)); // expired TTL worker ready to retire
-    assert!(is_actionable_hub_wddm_patrol_risk(true, 1, false, 4_096, 2_000)); // >=3 GiB co-tenant competition
-    assert!(is_actionable_hub_wddm_patrol_risk(true, 1, false, 600, 512)); // <768 MiB critical exhaustion
+    assert!(is_actionable_hub_wddm_patrol_risk(true, 0, false, 21_500, 2_800, 24_564, 68)); // pure external training
+    assert!(is_actionable_hub_wddm_patrol_risk(true, 1, true, 600, 2_800, 24_564, 58)); // expired TTL worker ready to retire
+    assert!(is_actionable_hub_wddm_patrol_risk(true, 1, false, 4_096, 2_000, 24_564, 65)); // >=3 GiB co-tenant competition
+    assert!(is_actionable_hub_wddm_patrol_risk(true, 1, false, 600, 512, 24_564, 62)); // <768 MiB critical exhaustion
+    // 0°C / 0 MiB stalled sensor glitch MUST NEVER trigger WDDM patrol risk:
+    assert!(!is_actionable_hub_wddm_patrol_risk(true, 0, false, 0, 0, 0, 0));
+    assert!(!is_actionable_hub_wddm_patrol_risk(true, 0, false, 0, 0, 24_564, 0));
+    assert!(!is_actionable_hub_wddm_patrol_risk(true, 0, false, 0, 20_000, 24_564, 40));
 
     // 4. Peer polite VRAM & PCIe checks:
     //    5.8/24 GB polite VRAM left on a 24 GB peer during RPC split is healthy (not double-counted as WDDM spill!)
     assert!(!is_actionable_peer_wddm_patrol_risk("windows", 0, 5_900, 24_576));
     assert!(is_actionable_peer_wddm_patrol_risk("windows", 0, 500, 24_576));
+    // Active peer request tracked by Hub workloads MUST suppress idle WDDM spill risk during live serving!
+    assert!(!is_actionable_peer_wddm_patrol_risk("windows", 1, 500, 24_576));
+    let mut wl = crate::persistence::LiveWorkloadTracker::default();
+    wl.start("req-1", "client", "normal", "model-a", "peer-3090", false);
+    wl.start("req-2", "client", "normal", "model-a", "peer-3090", true);
+    let counts = wl.active_counts_by_node();
+    assert_eq!(counts.get("peer-3090").copied(), Some(2));
+    assert_eq!(counts.get("peer-idle").copied(), None);
     assert!(!is_peer_pcie_severely_degraded("NVIDIA GeForce RTX 3070 Laptop GPU", 85, 8, 16));
     assert!(!is_peer_pcie_severely_degraded("NVIDIA GeForce RTX 4090", 85, 8, 16));
     assert!(is_peer_pcie_severely_degraded("NVIDIA GeForce RTX 4090", 85, 4, 16));
@@ -927,6 +939,139 @@ fn pre_release_50_finding_audit_regressions() {
         payload: vec![0u8; 32],
     };
     assert!(rustmesh_core::tah_quant_decompress_f32(&bad_pkt).is_empty());
+}
+
+#[test]
+fn false_auto_yield_on_zero_telemetry_and_low_external_vram_is_blocked() {
+    // Telemetry stall / timeout fallback (0°C, 0 MiB total/free/external) MUST be rejected
+    assert!(!has_valid_hub_gpu_telemetry(0, 0, 0, 0));
+    assert!(!has_valid_hub_gpu_telemetry(24_564, 0, 0, 0));
+    assert!(has_valid_hub_gpu_telemetry(24_564, 42, 20_000, 0));
+
+    assert!(!is_actionable_hub_wddm_patrol_risk(true, 0, false, 0, 0, 0, 0));
+    assert!(!is_actionable_hub_wddm_patrol_risk(true, 1, false, 0, 0, 0, 0));
+    assert!(!is_actionable_hub_wddm_patrol_risk(true, 0, false, 0, 0, 24_564, 0));
+    assert!(!is_actionable_hub_wddm_patrol_risk(true, 0, false, 512, 18_000, 24_564, 45));
+
+    // Execution guard inside "auto_yield_local_gpu" MUST refuse 0°C/0 MiB glitches AND
+    // non-thermal low-external-VRAM snapshots with safe free VRAM (>= 768 MiB)
+    assert!(should_execute_auto_yield_local_gpu(0, 0, 0, 0, 74).is_err());
+    assert!(should_execute_auto_yield_local_gpu(24_564, 0, 0, 0, 74).is_err());
+    assert!(should_execute_auto_yield_local_gpu(24_564, 48, 18_000, 0, 74).is_err());
+    assert!(should_execute_auto_yield_local_gpu(24_564, 55, 1_536, 1_200, 74).is_err());
+
+    // Genuine thermal, heavy external co-tenant (>= 2048 MiB), or critical free VRAM (< 768 MiB) MUST pass
+    assert_eq!(should_execute_auto_yield_local_gpu(24_564, 76, 18_000, 0, 74), Ok(true));
+    assert_eq!(should_execute_auto_yield_local_gpu(24_564, 62, 2_800, 18_000, 74), Ok(false));
+    assert_eq!(should_execute_auto_yield_local_gpu(24_564, 62, 512, 600, 74), Ok(false));
+}
+
+#[tokio::test]
+async fn transient_upstream_retry_recovers_503_and_skips_non_transient_400() {
+    // 1. Unit checks on transient status classification & bounded backoff schedule
+    assert!(is_transient_upstream_retryable_status(StatusCode::SERVICE_UNAVAILABLE));
+    assert!(is_transient_upstream_retryable_status(StatusCode::BAD_GATEWAY));
+    assert!(is_transient_upstream_retryable_status(StatusCode::GATEWAY_TIMEOUT));
+    assert!(is_transient_upstream_retryable_status(StatusCode::TOO_MANY_REQUESTS));
+    assert!(!is_transient_upstream_retryable_status(StatusCode::BAD_REQUEST));
+    assert!(!is_transient_upstream_retryable_status(StatusCode::UNAUTHORIZED));
+    assert!(!is_transient_upstream_retryable_status(StatusCode::NOT_FOUND));
+    assert!(!is_transient_upstream_retryable_status(StatusCode::UNPROCESSABLE_ENTITY));
+    assert!(!is_transient_upstream_retryable_status(StatusCode::INTERNAL_SERVER_ERROR));
+    assert!(!is_transient_upstream_retryable_status(StatusCode::OK));
+
+    assert_eq!(
+        should_retry_transient_upstream(0, Some(Duration::from_secs(5))),
+        Some(Duration::from_millis(150))
+    );
+    assert_eq!(
+        should_retry_transient_upstream(1, Some(Duration::from_secs(5))),
+        Some(Duration::from_millis(400))
+    );
+    assert_eq!(should_retry_transient_upstream(2, Some(Duration::from_secs(5))), None);
+    assert_eq!(should_retry_transient_upstream(0, Some(Duration::from_millis(300))), None);
+    assert_eq!(should_retry_transient_upstream(0, None), None);
+
+    // 2. End-to-end gateway test: 2 transient 503s recover on 3rd attempt; 400 is never retried!
+    let calls_503 = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_400 = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c503 = Arc::clone(&calls_503);
+    let c400 = Arc::clone(&calls_400);
+    let mock_upstream = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            let c503 = Arc::clone(&c503);
+            let c400 = Arc::clone(&c400);
+            async move {
+                let prompt = body.to_string();
+                if prompt.contains("TRIGGER_400") {
+                    c400.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"error": {"message": "invalid_request"}})),
+                    )
+                        .into_response();
+                }
+                let n = c503.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                if n <= 2 {
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Json(json!({"error": {"message": "Loading model"}})),
+                    )
+                        .into_response();
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "id": "chatcmpl-retry-ok",
+                        "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "RECOVERED_AFTER_503"}}],
+                        "usage": {"prompt_tokens": 8, "completion_tokens": 4, "total_tokens": 12}
+                    })),
+                )
+                    .into_response()
+            }
+        }),
+    );
+    let up_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_addr = up_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(up_listener, mock_upstream).await;
+    });
+
+    let (addr, client, hub) = spawn_test_daemon_opts(format!("http://{up_addr}/v1"), None).await;
+    let r_ok = client
+        .post(format!("http://{addr}/v1/chat/completions"))
+        .json(&json!({
+            "model": "test-soak-model",
+            "messages": [{"role": "user", "content": "transient 503 test"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_ok.status(), StatusCode::OK);
+    let body_ok: Value = r_ok.json().await.unwrap();
+    assert_eq!(
+        body_ok["choices"][0]["message"]["content"],
+        json!("RECOVERED_AFTER_503")
+    );
+    assert_eq!(calls_503.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+    let r_400 = client
+        .post(format!("http://{addr}/v1/chat/completions"))
+        .json(&json!({
+            "model": "test-soak-model",
+            "messages": [{"role": "user", "content": "TRIGGER_400"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_400.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        calls_400.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "Non-transient 400 must never be retried"
+    );
+    hub.close();
 }
 
 

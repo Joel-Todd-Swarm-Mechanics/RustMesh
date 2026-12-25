@@ -584,24 +584,77 @@ pub(super) fn smoke_test_rpc_server_help(dir: &Path, os_family: &str) -> Result<
     ))
 }
 
-fn fetch_github_api_json(url: &str) -> Result<Value, String> {
-    use std::io::Write as _;
+const GITHUB_RELEASES_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+const LLAMA_CPP_RELEASES_HTML_URL: &str = "https://github.com/ggml-org/llama.cpp/releases";
+const LLAMA_CPP_EXPANDED_ASSETS_HTML_PREFIX: &str =
+    "https://github.com/ggml-org/llama.cpp/releases/expanded_assets";
+const LLAMA_CPP_RELEASE_TAG_HTML_PREFIX: &str =
+    "https://github.com/ggml-org/llama.cpp/releases/tag";
 
-    let auth_token = std::env::var("GITHUB_TOKEN")
-        .or_else(|_| std::env::var("GH_TOKEN"))
-        .ok()
-        .map(|tok| tok.trim().to_string())
-        .filter(|trimmed| {
-            !trimmed.is_empty()
+type ReleasesCacheMap = std::collections::BTreeMap<String, (std::time::Instant, Value)>;
+
+fn github_releases_cache() -> &'static std::sync::Mutex<ReleasesCacheMap> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<ReleasesCacheMap>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
+}
+
+fn get_cached_releases_json(key: &str) -> Option<Value> {
+    let guard = github_releases_cache().lock().ok()?;
+    let (ts, val) = guard.get(key)?;
+    (ts.elapsed() < GITHUB_RELEASES_CACHE_TTL).then(|| val.clone())
+}
+
+fn put_cached_releases_json(key: &str, val: &Value) {
+    if let Ok(mut guard) = github_releases_cache().lock() {
+        guard.retain(|_, (ts, _)| ts.elapsed() < GITHUB_RELEASES_CACHE_TTL);
+        if guard.len() >= 32 {
+            guard.clear();
+        }
+        guard.insert(key.to_string(), (std::time::Instant::now(), val.clone()));
+    }
+}
+
+fn resolve_github_auth_token() -> Option<String> {
+    for env_key in ["GITHUB_TOKEN", "GH_TOKEN"] {
+        if let Ok(tok) = std::env::var(env_key) {
+            let trimmed = tok.trim();
+            if !trimmed.is_empty()
                 && !trimmed.contains('\r')
                 && !trimmed.contains('\n')
                 && !trimmed.contains('\0')
                 && !trimmed.contains('"')
                 && !trimmed.contains('\\')
-        });
+            {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+enum GithubApiError {
+    RateLimited(String),
+    Other(String),
+}
+
+impl GithubApiError {
+    fn into_message(self) -> String {
+        match self {
+            Self::RateLimited(m) | Self::Other(m) => m,
+        }
+    }
+}
+
+fn fetch_github_api_json(url: &str) -> Result<Value, GithubApiError> {
+    use std::io::Write as _;
+
+    let auth_token = resolve_github_auth_token();
     let mut cmd = Command::new("curl");
     cmd.args([
-        "-fsSL",
+        "-sSL",
+        "--write-out",
+        "\n%{http_code}",
         "--connect-timeout",
         "10",
         "--max-time",
@@ -627,39 +680,307 @@ fn fetch_github_api_json(url: &str) -> Result<Value, String> {
         cmd.creation_flags(0x0800_0000);
     }
     let out = if let Some(tok) = auth_token {
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed executing curl to fetch llama.cpp releases: {e}"))?;
+        let mut child = cmd.spawn().map_err(|e| {
+            GithubApiError::Other(format!(
+                "Failed executing curl to fetch llama.cpp releases: {e}"
+            ))
+        })?;
         if let Some(mut stdin) = child.stdin.take() {
             let cfg_line = format!("header = \"Authorization: Bearer {tok}\"\n");
             if let Err(e) = stdin.write_all(cfg_line.as_bytes()) {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("Failed writing curl auth config to stdin: {e}"));
+                return Err(GithubApiError::Other(format!(
+                    "Failed writing curl auth config to stdin: {e}"
+                )));
             }
         }
-        child
-            .wait_with_output()
-            .map_err(|e| format!("Failed waiting for curl while fetching llama.cpp releases: {e}"))?
+        child.wait_with_output().map_err(|e| {
+            GithubApiError::Other(format!(
+                "Failed waiting for curl while fetching llama.cpp releases: {e}"
+            ))
+        })?
     } else {
-        cmd.output()
-            .map_err(|e| format!("Failed executing curl to fetch llama.cpp releases: {e}"))?
+        cmd.output().map_err(|e| {
+            GithubApiError::Other(format!(
+                "Failed executing curl to fetch llama.cpp releases: {e}"
+            ))
+        })?
     };
     if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let low = stderr.to_ascii_lowercase();
+        let msg = format!("GitHub API request failed ({}): {stderr}", out.status);
+        return if low.contains("403") || low.contains("429") || low.contains("rate limit") {
+            Err(GithubApiError::RateLimited(msg))
+        } else {
+            Err(GithubApiError::Other(msg))
+        };
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (body, status_code) = raw
+        .rsplit_once('\n')
+        .and_then(|(b, s)| s.trim().parse::<u16>().ok().map(|code| (b, code)))
+        .unwrap_or((raw.as_ref(), 200));
+    if status_code == 403 || status_code == 429 {
+        let msg = format!(
+            "GitHub API rate limit exceeded (HTTP {status_code}): {}",
+            body.trim().chars().take(240).collect::<String>()
+        );
+        return Err(GithubApiError::RateLimited(msg));
+    }
+    if !(200..300).contains(&status_code) {
+        let low_body = body.to_ascii_lowercase();
+        let msg = format!(
+            "GitHub API request failed (HTTP {status_code}): {}",
+            body.trim().chars().take(240).collect::<String>()
+        );
+        return if low_body.contains("rate limit") {
+            Err(GithubApiError::RateLimited(msg))
+        } else {
+            Err(GithubApiError::Other(msg))
+        };
+    }
+    serde_json::from_str(body)
+        .map_err(|e| GithubApiError::Other(format!("Failed parsing GitHub releases JSON: {e}")))
+}
+
+fn fetch_github_html(url: &str) -> Result<String, String> {
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-fsSL",
+        "--connect-timeout",
+        "10",
+        "--max-time",
+        "20",
+        "-H",
+        "Accept: text/html",
+        "-H",
+        "User-Agent: RustMesh-Engine-Updater",
+        url,
+    ])
+    .stdin(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed executing curl for GitHub HTML fallback '{url}': {e}"))?;
+    if !out.status.success() {
         return Err(format!(
-            "GitHub API request failed ({}): {}",
+            "GitHub HTML fallback failed ({}) for '{url}': {}",
             out.status,
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    serde_json::from_slice(&out.stdout)
-        .map_err(|e| format!("Failed parsing GitHub releases JSON: {e}"))
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Extracts ordered unique rolling `b<digits>` release tags and their surrounding section text
+/// from `https://github.com/ggml-org/llama.cpp/releases` HTML, automatically skipping non-binary
+/// stub tags such as `v1.2.0` (which only ship `nightly-tag.txt`).
+pub(super) fn parse_llama_cpp_releases_html_sections(html: &str) -> Vec<(String, String)> {
+    const NEEDLE: &str = "/ggml-org/llama.cpp/releases/tag/";
+    let mut positions: Vec<(usize, String)> = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(rel) = html[cursor..].find(NEEDLE) {
+        let abs = cursor + rel;
+        let tag_start = abs + NEEDLE.len();
+        let rest = &html[tag_start..];
+        let tag_len = rest
+            .find(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '?' | '#' | '/' | ' ' | '\n' | '\r'))
+            .unwrap_or(rest.len());
+        let tag = rest[..tag_len].trim();
+        if !tag.is_empty() && !positions.iter().any(|(_, existing)| existing == tag) {
+            positions.push((abs, tag.to_string()));
+        }
+        cursor = tag_start.saturating_add(tag_len.max(1));
+    }
+    let mut out = Vec::new();
+    for (idx, (start, tag)) in positions.iter().enumerate() {
+        // Skip non-rolling tags (such as `v1.2.0` source/nightly-tag stubs) that do not parse
+        // as rolling `b<digits>` llama.cpp binary releases.
+        if parse_llama_cpp_build_number(tag).is_none() {
+            continue;
+        }
+        let end = positions
+            .get(idx + 1)
+            .map(|(next_start, _)| *next_start)
+            .unwrap_or(html.len())
+            .min(start.saturating_add(16_384));
+        let section_slice = html.get(*start..end).unwrap_or("");
+        let section_text = strip_html_tags_compact(section_slice);
+        out.push((tag.clone(), section_text));
+    }
+    out
+}
+
+fn strip_html_tags_compact(html: &str) -> String {
+    let mut out = String::with_capacity(html.len().min(4096));
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                out.push('\n');
+            }
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+        if out.len() >= 16_384 {
+            break;
+        }
+    }
+    out
+}
+
+/// Parses `https://github.com/ggml-org/llama.cpp/releases/expanded_assets/<tag>` HTML into a
+/// GitHub Releases API-compatible JSON object with exact `name`, `browser_download_url`, and
+/// `digest` (`sha256:...`) fields for every binary asset.
+pub(super) fn parse_llama_cpp_expanded_assets_html(tag: &str, html: &str, body: &str) -> Value {
+    let prefix = format!("/ggml-org/llama.cpp/releases/download/{tag}/");
+    let mut assets: Vec<Value> = Vec::new();
+    let mut seen_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut cursor = 0usize;
+    while let Some(rel) = html[cursor..].find(&prefix) {
+        let abs = cursor + rel;
+        let rest = &html[abs..];
+        let href_end = rest
+            .find(|c: char| matches!(c, '"' | '\'' | '<' | '>' | ' ' | '\n' | '\r'))
+            .unwrap_or(rest.len());
+        let href = &rest[..href_end];
+        let raw_name = href.rsplit('/').next().unwrap_or("");
+        let clean_name = raw_name
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        cursor = abs + href_end.max(prefix.len());
+        if clean_name.is_empty()
+            || clean_name.eq_ignore_ascii_case("nightly-tag.txt")
+            || !seen_names.insert(clean_name.clone())
+        {
+            continue;
+        }
+        let next_asset_offset = html[cursor..]
+            .find(&prefix)
+            .unwrap_or_else(|| html.len().saturating_sub(cursor))
+            .min(4_096);
+        let window = &html[cursor..cursor + next_asset_offset];
+        let digest = extract_sha256_digest_from_html_window(window);
+        let mut obj = serde_json::Map::new();
+        obj.insert("name".to_string(), Value::String(clean_name));
+        obj.insert(
+            "browser_download_url".to_string(),
+            Value::String(format!("https://github.com{href}")),
+        );
+        obj.insert("size".to_string(), Value::Number(0u64.into()));
+        if let Some(d) = digest {
+            obj.insert("digest".to_string(), Value::String(d));
+        }
+        assets.push(Value::Object(obj));
+    }
+    serde_json::json!({
+        "tag_name": tag,
+        "name": tag,
+        "body": body,
+        "published_at": "",
+        "assets": assets,
+        "source": "github_html_fallback"
+    })
+}
+
+fn extract_sha256_digest_from_html_window(window: &str) -> Option<String> {
+    let mut pos = 0usize;
+    while let Some(rel) = window[pos..].find("sha256:") {
+        let start = pos + rel + "sha256:".len();
+        if let Some(cand) = window.get(start..start + 64) {
+            if cand.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Some(format!("sha256:{}", cand.to_ascii_lowercase()));
+            }
+        }
+        pos = start;
+    }
+    None
+}
+
+fn fetch_llama_cpp_releases_html_fallback() -> Result<Value, String> {
+    let releases_html = fetch_github_html(LLAMA_CPP_RELEASES_HTML_URL)?;
+    let sections = parse_llama_cpp_releases_html_sections(&releases_html);
+    if sections.is_empty() {
+        return Err(
+            "GitHub HTML fallback found no rolling bXXXXX tags on ggml-org/llama.cpp/releases."
+                .to_string(),
+        );
+    }
+    let mut releases: Vec<Value> = Vec::new();
+    for (tag, body) in sections.into_iter().take(6) {
+        let assets_url = format!("{LLAMA_CPP_EXPANDED_ASSETS_HTML_PREFIX}/{tag}");
+        let Ok(assets_html) = fetch_github_html(&assets_url) else {
+            continue;
+        };
+        let release_obj = parse_llama_cpp_expanded_assets_html(&tag, &assets_html, &body);
+        let asset_count = release_obj
+            .get("assets")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        if asset_count >= 5 {
+            releases.push(release_obj);
+            if releases.len() >= 3 {
+                break;
+            }
+        }
+    }
+    if releases.is_empty() {
+        return Err(
+            "GitHub HTML fallback found no rolling bXXXXX release with binary assets on ggml-org/llama.cpp."
+                .to_string(),
+        );
+    }
+    Ok(Value::Array(releases))
+}
+
+fn fetch_llama_cpp_release_by_tag_html_fallback(tag: &str) -> Result<Value, String> {
+    let assets_url = format!("{LLAMA_CPP_EXPANDED_ASSETS_HTML_PREFIX}/{tag}");
+    let assets_html = fetch_github_html(&assets_url)?;
+    let tag_url = format!("{LLAMA_CPP_RELEASE_TAG_HTML_PREFIX}/{tag}");
+    let body = fetch_github_html(&tag_url)
+        .map(|h| strip_html_tags_compact(&h))
+        .unwrap_or_default();
+    let release_obj = parse_llama_cpp_expanded_assets_html(tag, &assets_html, &body);
+    let asset_count = release_obj
+        .get("assets")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    if asset_count == 0 {
+        return Err(format!(
+            "GitHub HTML fallback found no downloadable assets for llama.cpp tag '{tag}'."
+        ));
+    }
+    Ok(Value::Array(vec![release_obj]))
 }
 
 /// Fetches recent `ggml-org/llama.cpp` GitHub Releases JSON using system `curl` (windowless),
-/// automatically attaching `GITHUB_TOKEN` (if set in environment) to avoid unauthenticated rate limits.
+/// automatically attaching `GITHUB_TOKEN`/`GH_TOKEN` when present, caching responses in memory
+/// for 5 minutes, and falling back to zero-API-limit GitHub Releases HTML parsing on HTTP 403/429.
 pub fn fetch_llama_cpp_releases_json() -> Result<Value, String> {
-    fetch_github_api_json(LLAMA_CPP_RELEASES_API_URL)
+    const CACHE_KEY: &str = "llama_cpp_releases_feed";
+    if let Some(cached) = get_cached_releases_json(CACHE_KEY) {
+        return Ok(cached);
+    }
+    let val = match fetch_github_api_json(LLAMA_CPP_RELEASES_API_URL) {
+        Ok(v) => v,
+        Err(GithubApiError::RateLimited(_)) => fetch_llama_cpp_releases_html_fallback()?,
+        Err(err) => return Err(err.into_message()),
+    };
+    put_cached_releases_json(CACHE_KEY, &val);
+    Ok(val)
 }
 
 /// Fetches a specific `ggml-org/llama.cpp` GitHub release by exact tag (`/releases/tags/<tag>`)
@@ -673,9 +994,18 @@ pub fn fetch_llama_cpp_release_by_tag_json(tag: &str) -> Result<Value, String> {
     {
         return Err(format!("Invalid llama.cpp release tag '{tag}'."));
     }
+    let cache_key = format!("llama_cpp_tag:{clean}");
+    if let Some(cached) = get_cached_releases_json(&cache_key) {
+        return Ok(cached);
+    }
     let url = format!("{LLAMA_CPP_RELEASE_BY_TAG_API_PREFIX}/{clean}");
-    let single = fetch_github_api_json(&url)?;
-    Ok(Value::Array(vec![single]))
+    let wrapped = match fetch_github_api_json(&url) {
+        Ok(single) => Value::Array(vec![single]),
+        Err(GithubApiError::RateLimited(_)) => fetch_llama_cpp_release_by_tag_html_fallback(clean)?,
+        Err(err) => return Err(err.into_message()),
+    };
+    put_cached_releases_json(&cache_key, &wrapped);
+    Ok(wrapped)
 }
 
 /// Resolves a release plan from the recent releases feed, automatically falling back to direct
@@ -989,6 +1319,93 @@ mod release_selector_tests {
                 && mac_x64_err.contains("cmake")
                 && mac_x64_err.contains("RUSTMESH_LLAMA_SERVER_BIN"),
             "unexpected macos/x64 error: {mac_x64_err}"
+        );
+    }
+
+    #[test]
+    fn html_fallback_skips_v120_stub_and_parses_expanded_assets_with_sha256() {
+        let releases_html = r#"
+            <section>
+              <a href="/ggml-org/llama.cpp/releases/tag/v1.2.0">v1.2.0</a>
+              <p>Nightly stub with nightly-tag.txt only</p>
+            </section>
+            <section>
+              <a href="/ggml-org/llama.cpp/releases/tag/b13709">b13709</a>
+              <p>Clean upstream rolling build.</p>
+            </section>
+            <section>
+              <a href="/ggml-org/llama.cpp/releases/tag/b13708">b13708</a>
+              <p>Previous clean rolling build.</p>
+            </section>
+        "#;
+        let sections = parse_llama_cpp_releases_html_sections(releases_html);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].0, "b13709");
+        assert_eq!(sections[1].0, "b13708");
+
+        let stub_assets_html = r#"
+            <a href="/ggml-org/llama.cpp/releases/download/v1.2.0/nightly-tag.txt">nightly-tag.txt</a>
+        "#;
+        let stub_release = parse_llama_cpp_expanded_assets_html("v1.2.0", stub_assets_html, "");
+        assert_eq!(stub_release["assets"].as_array().unwrap().len(), 0);
+
+        let sha_win = "1111111111111111111111111111111111111111111111111111111111111111";
+        let sha_cudart = "2222222222222222222222222222222222222222222222222222222222222222";
+        let sha_lin = "3333333333333333333333333333333333333333333333333333333333333333";
+        let sha_mac = "4444444444444444444444444444444444444444444444444444444444444444";
+        let sha_vul = "5555555555555555555555555555555555555555555555555555555555555555";
+        let expanded_html = format!(
+            r#"
+            <li>
+              <a href="/ggml-org/llama.cpp/releases/download/b13709/llama-b13709-bin-win-cuda-12.8-x64.zip" rel="nofollow">win</a>
+              <clipboard-copy value="sha256:{sha_win}"></clipboard-copy>
+            </li>
+            <li>
+              <a href="/ggml-org/llama.cpp/releases/download/b13709/cudart-llama-b13709-bin-win-cuda-12.8-x64.zip" rel="nofollow">cudart</a>
+              <clipboard-copy value="sha256:{sha_cudart}"></clipboard-copy>
+            </li>
+            <li>
+              <a href="/ggml-org/llama.cpp/releases/download/b13709/llama-b13709-bin-ubuntu-cuda-12.8-x64.tar.gz" rel="nofollow">lin</a>
+              <clipboard-copy value="sha256:{sha_lin}"></clipboard-copy>
+            </li>
+            <li>
+              <a href="/ggml-org/llama.cpp/releases/download/b13709/llama-b13709-bin-macos-arm64.tar.gz" rel="nofollow">mac</a>
+              <clipboard-copy value="sha256:{sha_mac}"></clipboard-copy>
+            </li>
+            <li>
+              <a href="/ggml-org/llama.cpp/releases/download/b13709/llama-b13709-bin-win-vulkan-x64.zip" rel="nofollow">vul</a>
+              <clipboard-copy value="sha256:{sha_vul}"></clipboard-copy>
+            </li>
+            "#
+        );
+        let parsed = parse_llama_cpp_expanded_assets_html("b13709", &expanded_html, &sections[0].1);
+        let feed = Value::Array(vec![stub_release, parsed]);
+        let win_plan =
+            select_llama_cpp_release_assets(&feed, None, "windows", "x86_64", "cuda12", true)
+                .expect("HTML fallback feed must resolve Windows CUDA 12 plan");
+        assert_eq!(win_plan.tag_name, "b13709");
+        assert_eq!(win_plan.build_number, 13_709);
+        assert_eq!(win_plan.assets.len(), 2);
+        assert_eq!(
+            win_plan.assets[0].download_url,
+            "https://github.com/ggml-org/llama.cpp/releases/download/b13709/llama-b13709-bin-win-cuda-12.8-x64.zip"
+        );
+        assert_eq!(
+            win_plan.assets[0].expected_sha256.as_deref(),
+            Some(sha_win)
+        );
+        assert_eq!(
+            win_plan.assets[1].expected_sha256.as_deref(),
+            Some(sha_cudart)
+        );
+
+        let mac_plan =
+            select_llama_cpp_release_assets(&feed, None, "macos", "aarch64", "metal", false)
+                .expect("HTML fallback feed must resolve macOS arm64 plan");
+        assert_eq!(mac_plan.assets[0].name, "llama-b13709-bin-macos-arm64.tar.gz");
+        assert_eq!(
+            mac_plan.assets[0].expected_sha256.as_deref(),
+            Some(sha_mac)
         );
     }
 }

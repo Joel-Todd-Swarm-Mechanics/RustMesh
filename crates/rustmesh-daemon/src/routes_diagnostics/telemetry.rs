@@ -9,10 +9,13 @@ pub(crate) async fn metrics_handler(State(st): State<DaemonState>) -> impl IntoR
         let _ = eng.lease_arbiter.prune_expired_leases();
         eng.render_prometheus_metrics(tel.free_vram_mib)
     };
-    let os_workers = {
-        let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
+    let sup_metrics = Arc::clone(&st.supervisor);
+    let os_workers = tokio::task::spawn_blocking(move || {
+        let mut sup = sup_metrics.lock().unwrap_or_else(|p| p.into_inner());
         sup.list_workers()
-    };
+    })
+    .await
+    .unwrap_or_default();
     let ready_count = os_workers.iter().filter(|w| w.ready).count();
     let total_os_reqs: u64 = os_workers.iter().map(|w| w.requests_served).sum();
     let quic_peers = st.mesh_hub.registry.list_peers();
@@ -241,16 +244,23 @@ pub(crate) async fn global_compute_state_handler(State(st): State<DaemonState>) 
     let tel = st.telemetry_rx.borrow().clone();
     let mut lan_peers = configured_lan_gpu_peers();
     let quic_peers = st.mesh_hub.registry.list_peers();
-    for t in st.mesh_hub.registry.rpc_tunnel_endpoints() {
-        if !lan_peers.contains(&t) {
-            lan_peers.push(t);
+    for p in &quic_peers {
+        if p.auth_verified && p.last_rpc_tunnel_error.is_none() {
+            if let Some(ref ep) = p.local_rpc_tunnel_endpoint {
+                if !lan_peers.contains(ep) {
+                    lan_peers.push(ep.clone());
+                }
+            }
         }
     }
-    let (managed_os_workers, occupied_rpc_endpoints) = {
-        let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
+    let sup_cs = Arc::clone(&st.supervisor);
+    let (managed_os_workers, occupied_rpc_endpoints) = tokio::task::spawn_blocking(move || {
+        let mut sup = sup_cs.lock().unwrap_or_else(|p| p.into_inner());
         // Include launches and maintenance from the same snapshot as the workers.
         (sup.list_workers(), sup.occupied_rpc_endpoints())
-    };
+    })
+    .await
+    .unwrap_or_default();
     let (
         active_leases,
         completed_requests,
@@ -565,6 +575,12 @@ pub(crate) async fn global_compute_state_handler(State(st): State<DaemonState>) 
         "sample_age_ms": local_gpu_sample_age_ms,
     });
 
+    let (rc_entries, rc_hits, rc_misses) = st
+        .response_cache
+        .lock()
+        .map(|c| (c.entries.len(), c.hits, c.misses))
+        .unwrap_or((0, 0, 0));
+
     Json(json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
@@ -595,9 +611,9 @@ pub(crate) async fn global_compute_state_handler(State(st): State<DaemonState>) 
         },
         "local_gpu": local_gpu_json,
         "response_cache": {
-            "entries": st.response_cache.lock().map(|c| c.entries.len()).unwrap_or(0),
-            "hits": st.response_cache.lock().map(|c| c.hits).unwrap_or(0),
-            "misses": st.response_cache.lock().map(|c| c.misses).unwrap_or(0),
+            "entries": rc_entries,
+            "hits": rc_hits,
+            "misses": rc_misses,
         },
         "yield_local_gpu": yield_snapshot,
         "divert_training_from_hub": op_thresh.divert_training_from_hub,
@@ -849,7 +865,15 @@ pub(crate) async fn roadmap_status_handler(State(st): State<DaemonState>) -> Jso
     let telemetry = st.telemetry_rx.borrow().clone();
     let telemetry_fresh = telemetry.sampled_at_epoch_ms > 0
         && crate::now_epoch_ms().saturating_sub(telemetry.sampled_at_epoch_ms) < 12_000;
-    let workers = st.supervisor.lock().unwrap_or_else(|p| p.into_inner()).list_workers();
+    let sup_rm = Arc::clone(&st.supervisor);
+    let workers = tokio::task::spawn_blocking(move || {
+        sup_rm
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .list_workers()
+    })
+    .await
+    .unwrap_or_default();
     let healthy_peers = peers.iter().filter(|p| {
         p.auth_verified && !p.stale && p.last_tunnel_error.is_none()
             && p.last_rpc_tunnel_error.is_none()

@@ -1323,8 +1323,9 @@ fn read_file_tail_utf8(path: &Path, max_bytes: u64, max_chars: usize) -> String 
     if f.read_to_end(&mut buf).is_err() {
         return String::new();
     }
+    // Strip NUL bytes so UTF-16LE Windows/WSL2 stderr banners never mask real Linux diagnostics.
     let s = String::from_utf8_lossy(&buf);
-    let chars: Vec<char> = s.chars().collect();
+    let chars: Vec<char> = s.chars().filter(|&c| c != '\0').collect();
     let start = chars.len().saturating_sub(max_chars);
     chars[start..].iter().collect()
 }

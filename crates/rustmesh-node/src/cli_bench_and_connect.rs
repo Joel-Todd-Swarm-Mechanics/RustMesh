@@ -139,6 +139,25 @@ pub(crate) async fn dispatch_bench_and_mesh_subcommand(
                 .next()
                 .unwrap_or("127.0.0.1:11435")
                 .to_string();
+            // Capture baseline stall count before the burst so long-lived daemons are graded on
+            // stalls incurred *during* this benchmark window rather than historical boot-lifetime noise.
+            let mut stalls_before = 0u64;
+            if let Ok(mut s) = tokio::net::TcpStream::connect(&host_port).await {
+                let req = format!("GET /livez HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n");
+                if tokio::io::AsyncWriteExt::write_all(&mut s, req.as_bytes()).await.is_ok() {
+                    let mut buf = Vec::new();
+                    let _ = tokio::io::AsyncReadExt::read_to_end(&mut s, &mut buf).await;
+                    let txt = String::from_utf8_lossy(&buf);
+                    if let Some((_, body)) = txt.split_once("\r\n\r\n") {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(body.trim()) {
+                            stalls_before = v
+                                .get("event_loop_stalls_over_50ms")
+                                .and_then(|n| n.as_u64())
+                                .unwrap_or(0);
+                        }
+                    }
+                }
+            }
             let t0 = Instant::now();
             let mut tasks = Vec::with_capacity(concurrency);
             for i in 0..concurrency {
@@ -226,11 +245,13 @@ pub(crate) async fn dispatch_bench_and_mesh_subcommand(
                     }
                 }
             }
-            let stalls = livez_json
+            let stalls_after = livez_json
                 .get("event_loop_stalls_over_50ms")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0);
-            let gate_passed = failed == 0 && stalls == 0 && (ok_200 + rate_429) == concurrency;
+            let stalls_during_burst = stalls_after.saturating_sub(stalls_before);
+            let gate_passed =
+                failed == 0 && stalls_during_burst == 0 && (ok_200 + rate_429) == concurrency;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&json!({
@@ -246,6 +267,7 @@ pub(crate) async fn dispatch_bench_and_mesh_subcommand(
                     "p50_ms": pct_at(50),
                     "p95_ms": pct_at(95),
                     "p99_ms": pct_at(99),
+                    "event_loop_stalls_during_burst": stalls_during_burst,
                     "daemon_livez": livez_json,
                 }))?
             );

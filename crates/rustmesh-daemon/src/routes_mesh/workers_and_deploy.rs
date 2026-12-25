@@ -2092,6 +2092,7 @@ pub(crate) async fn spawn_managed_worker(
             | RealEngineKind::WslVllm
             | RealEngineKind::Magnitude
             | RealEngineKind::FreeToken => ManagedInferenceBackend::MagnitudeSeismic,
+            RealEngineKind::WarpGrid => ManagedInferenceBackend::WarpGrid,
         };
         let mut eng = st.engine.lock().unwrap_or_else(|p| p.into_inner());
         eng.worker_supervisor.ensure_worker_slot(

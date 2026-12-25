@@ -249,12 +249,32 @@ impl RealProcessSupervisor {
                             "basinkv_host_backed_nvfp4=on,kv_host_mib={host_kv},kv_hot_mib={hot_kv},ctx={bel_ctx}"
                         ));
                     } else if let Some(ref kv_q) = req.kv_cache_quant {
-                        let q = kv_q.trim();
-                        if !q.is_empty() && !q.eq_ignore_ascii_case("auto") {
+                        let q_norm = match kv_q.trim().to_ascii_lowercase().as_str() {
+                            "" | "auto" => None,
+                            "q8_0_fp8_e4m3" => Some(if hw_tuning.supports_native_fp8 {
+                                "f8_e4m3"
+                            } else {
+                                "q8_0"
+                            }),
+                            "fp8" | "fp8_e4m3" | "f8_e4m3" | "fp8_kv" => Some("f8_e4m3"),
+                            "q8" | "q8_0" => Some("q8_0"),
+                            "q4" | "q4_0" | "int4" => Some("q4_0"),
+                            "q4_1" => Some("q4_1"),
+                            "iq4_nl" => Some("iq4_nl"),
+                            "q5_0" => Some("q5_0"),
+                            "q5_1" => Some("q5_1"),
+                            "nvfp4" => Some("nvfp4"),
+                            "f16" | "fp16" => Some("f16"),
+                            "bf16" => Some("bf16"),
+                            "f32" | "fp32" => Some("f32"),
+                            _ => Some("q8_0"),
+                        };
+                        if let Some(q) = q_norm {
                             inner_args.push("-ctk".into());
                             inner_args.push(q.to_string());
                             inner_args.push("-ctv".into());
                             inner_args.push(q.to_string());
+                            applied.push(format!("betelgeuse_kv_cache_type={q}"));
                         }
                     }
 
@@ -876,6 +896,221 @@ impl RealProcessSupervisor {
                     base_url: format!("http://127.0.0.1:{port}/v1"),
                     applied_optimisations: applied,
                     resolved_model: resolved_local_model,
+                    rpc_peers: clean_peers,
+                })
+            }
+            RealEngineKind::WarpGrid => {
+                // WarpGrid (Apache-2.0, github.com/cglab-public/warpgrid):
+                // Standalone C++20/GPU engine (CUDA/ROCm/Metal 4) with EXL3 mixed-bit MoE,
+                // adaptive DFlash2/N-gram speculative decoding, and persistent NVMe RadixPrefixCache.
+                // Security policy: bind strictly to `--host 127.0.0.1 --port <port>` behind RustMesh;
+                // NEVER pass `--warplink-*`, `--discover`, `--seed-serve`, `--tp-master`, or `0.0.0.0`.
+                if !clean_peers.is_empty() {
+                    return Err("WarpGrid runs strictly on loopback behind RustMesh and does not consume llama.cpp RPC endpoints or expose WarpLink on LAN.".into());
+                }
+                let raw_model = req.model.trim();
+                let resolved_model = if Path::new(raw_model).exists() {
+                    raw_model.to_string()
+                } else {
+                    resolve_gguf_model_path(raw_model).unwrap_or_else(|_| raw_model.to_string())
+                };
+                validate_safe_cli_value_arg("model", &resolved_model)?;
+
+                let native_bin = resolve_binary_path("RUSTMESH_WARPGRID_BIN", "warpgrid");
+                let use_wsl = native_bin.is_none() && cfg!(target_os = "windows");
+                let model_arg = if use_wsl {
+                    windows_path_to_wsl(&resolved_model)
+                } else {
+                    resolved_model.clone()
+                };
+
+                let wg_ctx = req
+                    .context_tokens
+                    .map(|c| c.clamp(2_048, 1_048_576))
+                    .unwrap_or(ctx);
+                let wg_slots = parallel.clamp(1, 64);
+                let wg_chunk = req
+                    .chunked_prefill_tokens
+                    .unwrap_or_else(|| {
+                        if free_vram_mib > 0 && free_vram_mib < 16_384 {
+                            512
+                        } else {
+                            4_096
+                        }
+                    })
+                    .clamp(256, 16_384);
+
+                let mut inner_args = vec![
+                    "--model".into(),
+                    model_arg,
+                    "--host".into(),
+                    "127.0.0.1".into(),
+                    "--port".into(),
+                    port.to_string(),
+                    "--served-model-name".into(),
+                    alias.to_string(),
+                    "--max-seq-len".into(),
+                    wg_ctx.to_string(),
+                    "--max-slots".into(),
+                    wg_slots.to_string(),
+                    "--max-chunk".into(),
+                    wg_chunk.to_string(),
+                ];
+
+                if let Some(kv_q) = req.kv_cache_quant.as_deref().map(str::trim) {
+                    match kv_q.to_ascii_lowercase().as_str() {
+                        "int4" | "q4_0" | "q4" | "kv_int4" => {
+                            inner_args.push("--kv-int4".into());
+                            applied.push("warpgrid_kv_int4_sealkv=on".into());
+                        }
+                        "q8_0" | "q8" | "kv_q8" => {
+                            inner_args.push("--kv-q8".into());
+                            applied.push("warpgrid_kv_q8=on".into());
+                        }
+                        _ => {}
+                    }
+                }
+
+                if let Some(budget_mib) = req.moe_cache_mib.map(u64::from).or(req.expert_cache_mib) {
+                    let clamped_mib = budget_mib.clamp(1_024, 196_608);
+                    let budget_gib = (clamped_mib as f64) / 1024.0;
+                    inner_args.push("--vram-budget".into());
+                    inner_args.push(format!("{budget_gib:.2}"));
+                    applied.push(format!("warpgrid_vram_budget_gib={budget_gib:.2}"));
+                }
+
+                if let Some(ple) = req
+                    .ple_shard_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    validate_safe_cli_value_arg("ple_shard_path", ple)?;
+                    let ple_arg = if use_wsl {
+                        windows_path_to_wsl(ple)
+                    } else {
+                        ple.to_string()
+                    };
+                    inner_args.push("--ple".into());
+                    inner_args.push(ple_arg);
+                    applied.push("warpgrid_engram_ple=on".into());
+                }
+
+                if let Some(draft) = req
+                    .draft_model_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    validate_safe_cli_value_arg("draft_model_path", draft)?;
+                    let draft_arg = if use_wsl {
+                        windows_path_to_wsl(draft)
+                    } else {
+                        draft.to_string()
+                    };
+                    let dl = draft.to_ascii_lowercase();
+                    let draft_flag = if dl.ends_with(".gguf") {
+                        "--draft-model"
+                    } else if dl.contains("dspark") {
+                        "--dspark"
+                    } else {
+                        "--dflash2"
+                    };
+                    let draft_k = req.speculative_draft_max.unwrap_or(6).clamp(1, 7);
+                    inner_args.push(draft_flag.into());
+                    inner_args.push(draft_arg);
+                    inner_args.push("--draft-k".into());
+                    inner_args.push(draft_k.to_string());
+                    applied.push(format!("warpgrid_speculative={draft_flag},draft_k={draft_k}"));
+                } else if let Some(spec) = req
+                    .spec_type
+                    .as_deref()
+                    .map(|s| s.trim().to_ascii_lowercase())
+                {
+                    if matches!(spec.as_str(), "ngram" | "spec-ngram" | "ngram-mod") {
+                        inner_args.push("--spec-ngram".into());
+                        if let Some(k) = req.speculative_draft_max {
+                            let clamped_k = k.clamp(1, 7);
+                            inner_args.push("--draft-k".into());
+                            inner_args.push(clamped_k.to_string());
+                        }
+                        applied.push("warpgrid_spec_ngram=on".into());
+                    }
+                }
+
+                if let Some(threads) = req.cpu_threads.filter(|&t| t >= 1) {
+                    let clamped_t = threads.clamp(1, 256);
+                    inner_args.push("--cpu-threads".into());
+                    inner_args.push(clamped_t.to_string());
+                }
+
+                // Defense-in-depth: guarantee WarpGrid never receives LAN-exposing WarpLink or bind flags.
+                let forbidden_flag = inner_args.iter().any(|a| {
+                    let low = a.to_ascii_lowercase();
+                    low.starts_with("--warplink")
+                        || low == "--discover"
+                        || low == "--seed-serve"
+                        || low == "--tp-master"
+                        || low == "0.0.0.0"
+                });
+                if forbidden_flag {
+                    return Err(
+                        "SECURITY_POLICY_BLOCK: WarpGrid LAN/WarpLink/0.0.0.0 arguments are forbidden; loopback-only execution required."
+                            .into(),
+                    );
+                }
+
+                applied.push("warpgrid_apache2_standalone_cpp20_gpu_engine".into());
+                applied.push("warpgrid_exl3_mixed_bit_moe_and_nvme_radix_cache".into());
+                applied.push("warpgrid_loopback_only_no_warplink_lan_exposure".into());
+
+                let (program, args) = if let Some(bin) = native_bin {
+                    (bin, inner_args)
+                } else if cfg!(target_os = "windows") {
+                    let wsl = resolve_binary_path("RUSTMESH_WSL_BIN", "wsl").ok_or_else(|| {
+                        "Neither native 'warpgrid' nor 'wsl' bridge found on PATH or RUSTMESH_WARPGRID_BIN.".to_string()
+                    })?;
+                    let distro = req.wsl_distro.as_deref().unwrap_or("Ubuntu").trim();
+                    if !is_safe_wsl_distro(distro) {
+                        return Err(format!("Invalid WSL2 distro name '{distro}'."));
+                    }
+                    let wsl_cli = super::freetoken_sidecar::cached_wsl2_cli_path(
+                        Some(wsl.as_str()),
+                        distro,
+                        "warpgrid",
+                    )
+                    .or_else(|| {
+                        super::freetoken_sidecar::resolve_wsl2_cli_path(
+                            Some(wsl.as_str()),
+                            distro,
+                            "warpgrid",
+                        )
+                    })
+                    .unwrap_or_else(|| "warpgrid".to_string());
+                    let mut wsl_args = vec![
+                        "-d".into(),
+                        distro.to_string(),
+                        "--".into(),
+                        wsl_cli,
+                    ];
+                    wsl_args.extend(inner_args);
+                    applied.push(format!("wsl2_cuda_bridge_distro={distro}"));
+                    (wsl, wsl_args)
+                } else {
+                    return Err(
+                        "Native 'warpgrid' binary not found on PATH, local engine dir, or RUSTMESH_WARPGRID_BIN."
+                            .to_string(),
+                    );
+                };
+
+                Ok(BuiltLaunchCommand {
+                    engine,
+                    program,
+                    args,
+                    loopback_port: port,
+                    base_url: format!("http://127.0.0.1:{port}/v1"),
+                    applied_optimisations: applied,
+                    resolved_model,
                     rpc_peers: clean_peers,
                 })
             }

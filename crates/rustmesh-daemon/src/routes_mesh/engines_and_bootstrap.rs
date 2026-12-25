@@ -6,13 +6,27 @@ pub(crate) async fn engines_discovery_handler(State(st): State<DaemonState>) -> 
     let mut engines = RealProcessSupervisor::discover_available_engines_async().await;
     let config = st.patrol.lock().ok().map(|p| p.thresholds.freetoken.clone());
     if let Some(config) = config {
-        if cfg!(windows) && config.experimental_enabled && config.wsl_bridge_enabled
-            && config.wsl_distro.trim() != "Ubuntu" {
+        if cfg!(windows) && config.wsl_bridge_enabled && config.wsl_distro.trim() != "Ubuntu" {
             let distro = config.wsl_distro.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            let check_ft = config.experimental_enabled;
+            let warpgrid_wsl_ready = tokio::task::spawn_blocking(move || {
                 let wsl = process_supervisor::resolve_wsl_binary_path_cached();
-                process_supervisor::probe_wsl2_freetoken_cli_ready(wsl.as_deref(), &distro)
-            }).await;
+                if check_ft {
+                    let _ = process_supervisor::probe_wsl2_freetoken_cli_ready(
+                        wsl.as_deref(),
+                        &distro,
+                    );
+                }
+                process_supervisor::probe_wsl2_cli_ready(wsl.as_deref(), &distro, "warpgrid")
+            })
+            .await
+            .unwrap_or(false);
+            if warpgrid_wsl_ready {
+                if let Some(wg) = engines.get_mut("warpgrid").and_then(Value::as_object_mut) {
+                    wg.insert("wsl2_cuda_bridge_ready".into(), json!(true));
+                    wg.insert("available".into(), json!(true));
+                }
+            }
         }
         RealProcessSupervisor::describe_freetoken_route(&mut engines, &config);
     }

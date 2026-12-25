@@ -114,11 +114,20 @@ impl LiveWorkloadTracker {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn active_count_for_node(&self, node_id: &str) -> u64 {
         self.in_flight
             .values()
             .filter(|e| e.routed_node == node_id)
             .count() as u64
+    }
+
+    pub(crate) fn active_counts_by_node(&self) -> std::collections::BTreeMap<String, u64> {
+        let mut counts = std::collections::BTreeMap::new();
+        for e in self.in_flight.values() {
+            *counts.entry(e.routed_node.clone()).or_insert(0) += 1;
+        }
+        counts
     }
 
     pub(crate) fn snapshot(&self) -> Value {
@@ -219,12 +228,15 @@ pub(crate) async fn workers_status_handler(State(st): State<DaemonState>) -> Jso
         let active_slots = eng.worker_supervisor.active_slots();
         (has_leases, retired, active_slots)
     };
-    let (retired_os, managed_os) = {
-        let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
+    let sup_status = Arc::clone(&st.supervisor);
+    let (retired_os, managed_os) = tokio::task::spawn_blocking(move || {
+        let mut sup = sup_status.lock().unwrap_or_else(|p| p.into_inner());
         let retired_os = sup.retire_idle_workers(has_leases);
         let managed_os = sup.list_workers();
         (retired_os, managed_os)
-    };
+    })
+    .await
+    .unwrap_or_default();
     Json(json!({
         "ok": true,
         "idle_retired_worker_ids": retired,
@@ -310,12 +322,15 @@ pub(crate) async fn workers_retire_idle_handler(State(st): State<DaemonState>) -
         let remaining = eng.worker_supervisor.active_slots().len();
         (has_leases, retired, remaining)
     };
-    let (retired_os, remaining_os) = {
-        let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
+    let sup_retire = Arc::clone(&st.supervisor);
+    let (retired_os, remaining_os) = tokio::task::spawn_blocking(move || {
+        let mut sup = sup_retire.lock().unwrap_or_else(|p| p.into_inner());
         let retired_os = sup.retire_idle_workers(has_leases);
         let remaining_os = sup.list_workers().len();
         (retired_os, remaining_os)
-    };
+    })
+    .await
+    .unwrap_or_default();
     let _ = st.ws_notify.send(());
     Json(json!({
         "ok": true,

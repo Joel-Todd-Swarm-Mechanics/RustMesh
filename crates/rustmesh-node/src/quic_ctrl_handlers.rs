@@ -554,6 +554,41 @@ pub(crate) async fn handle_peer_ctrl_message(
                                 });
                             }
                             SafeAdminAction::FlushIdleLocalServe => {
+                                // Guard against killing an actively serving local llama-server mid-stream
+                                // unless GPU temperature is at critical overheat (>= 82C).
+                                let running_port = {
+                                    let mut ls = local_serve.lock().await;
+                                    if ls.is_running() {
+                                        Some(ls.port)
+                                    } else {
+                                        None
+                                    }
+                                };
+                                if let Some(port) = running_port {
+                                    if is_local_llama_server_busy(port).await {
+                                        let live_temp_c = tokio::task::spawn_blocking(|| {
+                                            rustmesh_hw::sample_all_local_gpus(0, 85)
+                                                .into_iter()
+                                                .map(|g| g.temperature_c)
+                                                .max()
+                                                .unwrap_or(0)
+                                        })
+                                        .await
+                                        .unwrap_or(0);
+                                        if live_temp_c < 82 {
+                                            let _ = rep_tx.send(MeshStreamReply::SafeAdminResult {
+                                                ok: false,
+                                                action: "flush_idle_local_serve".to_string(),
+                                                message: format!(
+                                                    "PEER_SERVE_BUSY: Local llama-server on 127.0.0.1:{port} is actively serving a request at {live_temp_c}C (< 82C critical); deferring idle flush."
+                                                ),
+                                                before_state: "serving=busy".to_string(),
+                                                after_state: "unchanged".to_string(),
+                                            });
+                                            return None;
+                                        }
+                                    }
+                                }
                                 let (had, msg) = {
                                     let mut ls = local_serve.lock().await;
                                     let had = ls.served_alias.clone().unwrap_or_else(|| "none".to_string());
