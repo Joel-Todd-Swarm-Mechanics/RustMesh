@@ -313,7 +313,28 @@ mod platform {
             cb_job_object_info_length: c_uint,
         ) -> c_int;
         fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> c_int;
+        fn GetCurrentProcess() -> Handle;
+        fn SetPriorityClass(h_process: Handle, dw_priority_class: u32) -> c_int;
+        fn SetProcessInformation(
+            h_process: Handle,
+            process_information_class: c_uint,
+            process_information: *const c_void,
+            process_information_size: u32,
+        ) -> c_int;
     }
+
+    #[repr(C)]
+    struct ProcessPowerThrottlingState {
+        version: u32,
+        control_mask: u32,
+        state_mask: u32,
+    }
+
+    const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
+    const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+    const PROCESS_POWER_THROTTLING_INFO_CLASS: c_uint = 4;
+    const PROCESS_POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
+    const PROCESS_POWER_THROTTLING_EXECUTION_SPEED: u32 = 0x1;
 
     #[repr(C)]
     #[derive(Default)]
@@ -738,6 +759,30 @@ mod platform {
 
     pub fn is_kill_on_close_job_supported() -> bool {
         true
+    }
+
+    /// Promotes `rustmesh-daemon` / `rustmesh-node` out of Windows Task Scheduler's default
+    /// `BELOW_NORMAL_PRIORITY_CLASS` (Priority 7) and explicitly disables Windows 11 EcoQoS
+    /// E-core throttling (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0`) so the Tokio control
+    /// plane and encrypted QUIC RPC tunnel are never starved by local GPU inference workers.
+    pub fn promote_service_runtime_priority() -> bool {
+        unsafe {
+            let h = GetCurrentProcess();
+            let prio_ok = SetPriorityClass(h, ABOVE_NORMAL_PRIORITY_CLASS) != 0
+                || SetPriorityClass(h, NORMAL_PRIORITY_CLASS) != 0;
+            let state = ProcessPowerThrottlingState {
+                version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                control_mask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                state_mask: 0,
+            };
+            let _ = SetProcessInformation(
+                h,
+                PROCESS_POWER_THROTTLING_INFO_CLASS,
+                (&state as *const ProcessPowerThrottlingState) as *const c_void,
+                std::mem::size_of::<ProcessPowerThrottlingState>() as u32,
+            );
+            prio_ok
+        }
     }
 
     pub fn sample_local_pcie_link() -> Option<PcieLinkTelemetry> {
@@ -1249,6 +1294,25 @@ mod platform {
         false
     }
 
+    /// Best-effort priority hint on Unix (silently ignored when running unprivileged).
+    pub fn promote_service_runtime_priority() -> bool {
+        #[cfg(unix)]
+        {
+            #[link(name = "c")]
+            extern "C" {
+                fn setpriority(which: std::ffi::c_int, who: u32, prio: std::ffi::c_int) -> std::ffi::c_int;
+            }
+            const PRIO_PROCESS: std::ffi::c_int = 0;
+            // SAFETY: `setpriority(PRIO_PROCESS, 0, -4)` adjusts only the calling process nice value
+            // and safely returns -1/EACCES without side effects when unprivileged.
+            unsafe { setpriority(PRIO_PROCESS, 0, -4) == 0 }
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
     pub fn sample_local_pcie_link() -> Option<PcieLinkTelemetry> {
         static LINUX_PCIE_CACHE: std::sync::OnceLock<Option<PcieLinkTelemetry>> =
             std::sync::OnceLock::new();
@@ -1297,6 +1361,6 @@ mod platform {
 }
 
 pub use platform::{
-    attach_child_to_kill_on_close_job, is_kill_on_close_job_supported, sample_direct_nvml,
-    sample_local_pcie_link,
+    attach_child_to_kill_on_close_job, is_kill_on_close_job_supported,
+    promote_service_runtime_priority, sample_direct_nvml, sample_local_pcie_link,
 };

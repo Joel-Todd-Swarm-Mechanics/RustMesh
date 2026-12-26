@@ -25,6 +25,7 @@ pub(crate) enum TrayCliMode {
     ToggleYield { json: bool },
     Patrol { json: bool },
     OpenStudio,
+    Version,
     Help,
     DefaultTrayUi,
 }
@@ -53,6 +54,7 @@ pub(crate) fn parse_tray_cli_mode(args: &[String]) -> Result<TrayCliMode, String
     for arg in args {
         match arg.as_str() {
             "-h" | "--help" => return Ok(TrayCliMode::Help),
+            "-V" | "--version" => return Ok(TrayCliMode::Version),
             "--json" => json = true,
             "--status" => action = Some(PrimaryCliAction::Status),
             "--watch" => action = Some(PrimaryCliAction::Watch),
@@ -134,6 +136,9 @@ fn main() {
             if code != 0 {
                 std::process::exit(code);
             }
+        }
+        TrayCliMode::Version => {
+            write_status_safely(&format!("rustmesh-tray {}", env!("CARGO_PKG_VERSION")));
         }
         TrayCliMode::Help => {
             write_status_safely(&format_help_text());

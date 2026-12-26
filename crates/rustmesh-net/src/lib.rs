@@ -163,8 +163,27 @@ pub fn configure_quic_transport(wan_or_tailscale: bool) -> Result<quinn::Transpo
             .map_err(|e| format!("idle timeout error: {e}"))?,
     ));
     transport.keep_alive_interval(Some(Duration::from_secs(profile.keep_alive_interval_secs)));
+    let mut bbr = quinn::congestion::BbrConfig::default();
+    // Start at 64 KiB CWND (5.3x Quinn's 12 KiB default) so LAN/WAN RPC splits ramp rapidly
+    // without overflowing 1 GbE Direct-Ethernet NIC RX rings (~46 KiB BDP at 0.37ms RTT).
+    bbr.initial_window(64 * 1024);
     // BBR congestion control handles LAN/Cat5e/Wi-Fi/Tailscale bursts far better than Cubic.
-    transport.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
+    transport.congestion_controller_factory(Arc::new(bbr));
+    let mut ack_freq = quinn::AckFrequencyConfig::default();
+    // Coalesce ACKs every 5 packets during bulk multi-GB tensor uploads (cutting reverse ACK load
+    // by 2.5x vs default 2-packet cadence) while capping max_ack_delay at 2ms LAN / 5ms WAN so
+    // tiny decode activations are still acknowledged sub-2ms.
+    ack_freq
+        .ack_eliciting_threshold(quinn::VarInt::from_u32(4))
+        .max_ack_delay(Some(Duration::from_millis(if wan_or_tailscale { 5 } else { 2 })))
+        .reordering_threshold(quinn::VarInt::from_u32(2));
+    transport.ack_frequency_config(Some(ack_freq));
+    let mut mtu_disc = quinn::MtuDiscoveryConfig::default();
+    mtu_disc
+        .upper_bound(1452)
+        .black_hole_cooldown(Duration::from_secs(15))
+        .interval(Duration::from_secs(300));
+    transport.mtu_discovery_config(Some(mtu_disc));
     transport.initial_rtt(Duration::from_millis(profile.initial_rtt_ms));
     transport.initial_mtu(profile.initial_mtu);
     transport.max_concurrent_bidi_streams(quinn::VarInt::from_u32(256));
@@ -197,6 +216,30 @@ const QUIC_UDP_SOCKET_BUF_TIERS: [usize; 4] = [
     2 * 1024 * 1024,
     1024 * 1024,
 ];
+
+const LOOPBACK_TCP_SOCKET_BUF_TIERS: [usize; 3] = [
+    4 * 1024 * 1024,
+    2 * 1024 * 1024,
+    1024 * 1024,
+];
+
+/// Tunes a loopback TCP tunnel socket (`llama-server` <-> Hub or Peer <-> `ggml-rpc-server`)
+/// with `TCP_NODELAY` plus multi-MiB kernel send/receive buffers so bulk tensor loads and
+/// sub-millisecond decode activations never stall on Windows's 64 KiB default TCP buffer.
+pub(crate) fn tune_loopback_tcp_stream(stream: &tokio::net::TcpStream) {
+    let _ = stream.set_nodelay(true);
+    let sock_ref = socket2::SockRef::from(stream);
+    for &bytes in &LOOPBACK_TCP_SOCKET_BUF_TIERS {
+        if sock_ref.set_recv_buffer_size(bytes).is_ok() {
+            break;
+        }
+    }
+    for &bytes in &LOOPBACK_TCP_SOCKET_BUF_TIERS {
+        if sock_ref.set_send_buffer_size(bytes).is_ok() {
+            break;
+        }
+    }
+}
 
 pub(crate) fn bind_tuned_quic_udp_socket(bind_addr: SocketAddr) -> Result<std::net::UdpSocket, String> {
     let domain = match bind_addr {

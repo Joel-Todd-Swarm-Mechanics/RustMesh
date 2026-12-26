@@ -1,5 +1,5 @@
 ================================================================================
-  RUSTMESH v2.3.0 | PORTABLE MULTI-OS GPU COMPUTE MESH USB KIT
+  RUSTMESH | PORTABLE MULTI-OS GPU COMPUTE MESH USB KIT
 ================================================================================
 
 Supports Windows 10/11, Linux (Ubuntu/Arch/Fedora/Debian), and macOS Apple Silicon
@@ -24,7 +24,7 @@ WINDOWS: FULL 1-CLICK SETUP (RECOMMENDED FOR DEDICATED GPU NODES)
    in this folder.
 2. Double-click:   SETUP-ALL-ONE-CLICK.cmd
    - Requests Administrator once.
-   - Stages lite agent-only v2.3.0 binaries (rustmesh-node.exe + zero-CMD
+   - Stages lite agent-only binaries (rustmesh-node.exe + zero-CMD
      rustmesh-tray.exe; no Studio GUI or Hub daemon installed on compute endpoints)
      to local SSD (%LOCALAPPDATA%\RustMesh\usb-node\).
    - Runs `rustmesh-node tune --json` to auto-match GPU, driver/firmware, safe VRAM cap

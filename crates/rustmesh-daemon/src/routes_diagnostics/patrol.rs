@@ -78,10 +78,28 @@ pub(crate) fn is_actionable_hub_wddm_patrol_risk(
 ) -> bool {
     tel_wddm_spill_risk
         && has_valid_hub_gpu_telemetry(total_vram_mib, gpu_temp_c, free_vram_mib, external_vram_mib)
-        && ((active_local_workers == 0 && (external_vram_mib >= 2_048 || free_vram_mib < 768))
+        && ((active_local_workers == 0 && external_vram_mib >= 2_048)
             || has_retirable_idle
             || external_vram_mib >= 3_072
             || free_vram_mib < 768)
+}
+
+/// Grace window (seconds) after the last completed request on a peer during which
+/// `flush_idle_local_serve` must defer below `thermal_critical_c` so multi-turn or batched
+/// workloads are never assassinated during the brief gap between consecutive API turns.
+pub(crate) const PEER_RECENT_SERVE_GRACE_SECS: u64 = 120;
+
+pub(crate) fn should_defer_peer_thermal_flush(
+    peer_active_now: u64,
+    recent_activity_age_s: Option<u64>,
+    peer_temp_c: u32,
+    crit_c: u32,
+) -> bool {
+    if peer_temp_c >= crit_c {
+        return false;
+    }
+    peer_active_now > 0
+        || recent_activity_age_s.is_some_and(|age| age < PEER_RECENT_SERVE_GRACE_SECS)
 }
 
 /// Validates whether `auto_yield_local_gpu` may actually activate yield and drain local Hub workers.
@@ -509,12 +527,27 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
                     .lock()
                     .map(|p| p.thresholds.thermal_critical_c)
                     .unwrap_or(80);
-                if peer_active_now > 0 && peer_temp_c < crit_c {
+                let recent_age_s = st
+                    .workloads
+                    .lock()
+                    .ok()
+                    .and_then(|w| w.last_activity_age_secs(&b.node_id));
+                if should_defer_peer_thermal_flush(peer_active_now, recent_age_s, peer_temp_c, crit_c)
+                {
+                    let reason_detail = if peer_active_now > 0 {
+                        format!("{} active request(s)", peer_active_now)
+                    } else {
+                        format!(
+                            "served a turn {}s ago (< {}s idle grace)",
+                            recent_age_s.unwrap_or(0),
+                            PEER_RECENT_SERVE_GRACE_SECS
+                        )
+                    };
                     deferred.insert(
                         b.node_id.clone(),
                         format!(
-                            "PEER_SERVE_BUSY: '{}' has {} active request(s) at {}C (< critical {}C); deferring flush_idle_local_serve.",
-                            b.node_id, peer_active_now, peer_temp_c, crit_c
+                            "PEER_SERVE_BUSY: '{}' {} at {}C (< critical {}C); deferring flush_idle_local_serve.",
+                            b.node_id, reason_detail, peer_temp_c, crit_c
                         ),
                     );
                     continue;
@@ -926,5 +959,26 @@ pub(crate) async fn patrol_state_handler(State(st): State<DaemonState>) -> Json<
         "default_kv_autotune": default_kv,
         "checked_at_utc": utc_now(),
     }))
+}
+
+#[cfg(test)]
+mod peer_flush_guard_tests {
+    use super::*;
+
+    #[test]
+    fn defers_peer_thermal_flush_during_recent_turns_but_enforces_critical_and_idle_flush() {
+        // Active in-flight below critical -> defer
+        assert!(should_defer_peer_thermal_flush(1, None, 77, 80));
+        // Momentarily 0 in-flight between back-to-back turns (3s ago) at 78C (< 80C) -> defer!
+        assert!(should_defer_peer_thermal_flush(0, Some(3), 78, 80));
+        // Still within 120s grace window -> defer!
+        assert!(should_defer_peer_thermal_flush(0, Some(119), 76, 80));
+        // Genuinely idle (>= 120s) and warm -> allow flush
+        assert!(!should_defer_peer_thermal_flush(0, Some(120), 76, 80));
+        assert!(!should_defer_peer_thermal_flush(0, None, 76, 80));
+        // Critical overheat (>= 80C) -> ALWAYS allow flush immediately even if busy!
+        assert!(!should_defer_peer_thermal_flush(2, Some(0), 80, 80));
+        assert!(!should_defer_peer_thermal_flush(0, Some(1), 84, 80));
+    }
 }
 

@@ -20,8 +20,9 @@ pub use intel_probe::{
 pub use nvml_and_job::{
     assess_wddm_vram_guard, assess_wddm_vram_guard_for_device, attach_child_to_kill_on_close_job,
     is_kill_on_close_job_supported, parse_linux_sysfs_pcie_speed_gen,
-    pcie_usable_dma_bandwidth_gbps, sample_direct_nvml, sample_local_pcie_link,
-    snap_context_bucket, DirectNvmlSample, PcieLinkTelemetry, WddmGuardAssessment,
+    pcie_usable_dma_bandwidth_gbps, promote_service_runtime_priority, sample_direct_nvml,
+    sample_local_pcie_link, snap_context_bucket, DirectNvmlSample, PcieLinkTelemetry,
+    WddmGuardAssessment,
 };
 pub use tuning::{
     assess_verification_status, classify_accelerator, compute_headless_moe_and_loop_policy,
@@ -1371,7 +1372,7 @@ pub fn detect_macos_wired_uma_limit_mib(total_ram_mib: u64, polite_cap_pct: u8) 
     )
 }
 
-fn apply_polite_cap_to_devices(devices: &mut [GpuDeviceTelemetry], polite_cap_pct: u8) {
+pub fn apply_polite_cap_to_devices(devices: &mut [GpuDeviceTelemetry], polite_cap_pct: u8) {
     let cap = polite_cap_pct.clamp(25, 95);
     for d in devices.iter_mut() {
         if d.total_vram_mib == 0 {

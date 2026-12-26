@@ -38,6 +38,7 @@ pub(crate) struct CompletedWorkloadEntry {
 pub(crate) struct LiveWorkloadTracker {
     pub(crate) in_flight: BTreeMap<String, ActiveWorkloadEntry>,
     pub(crate) recent: VecDeque<CompletedWorkloadEntry>,
+    pub(crate) last_node_activity_epoch_s: BTreeMap<String, u64>,
 }
 
 impl LiveWorkloadTracker {
@@ -72,12 +73,20 @@ impl LiveWorkloadTracker {
                 started_epoch_ms: now_epoch_ms(),
             },
         );
+        if !routed_node.is_empty() {
+            self.last_node_activity_epoch_s
+                .insert(routed_node.to_string(), current_epoch_s());
+        }
     }
 
     pub(crate) fn update_route(&mut self, request_id: &str, routed_node: &str, model: &str) {
         if let Some(e) = self.in_flight.get_mut(request_id) {
             e.routed_node = routed_node.to_string();
             e.model = model.chars().take(80).collect();
+        }
+        if !routed_node.is_empty() {
+            self.last_node_activity_epoch_s
+                .insert(routed_node.to_string(), current_epoch_s());
         }
     }
 
@@ -89,6 +98,10 @@ impl LiveWorkloadTracker {
         status: &str,
     ) {
         if let Some(active) = self.in_flight.remove(request_id) {
+            if !active.routed_node.is_empty() {
+                self.last_node_activity_epoch_s
+                    .insert(active.routed_node.clone(), current_epoch_s());
+            }
             let secs = (latency_ms as f64 / 1_000.0).max(0.01);
             let tps = if completion_tokens > 0 {
                 ((completion_tokens as f64 / secs) * 10.0).round() / 10.0
@@ -128,6 +141,12 @@ impl LiveWorkloadTracker {
             *counts.entry(e.routed_node.clone()).or_insert(0) += 1;
         }
         counts
+    }
+
+    /// Returns seconds since the last started, routed, or completed request on `node_id`.
+    pub(crate) fn last_activity_age_secs(&self, node_id: &str) -> Option<u64> {
+        let last = *self.last_node_activity_epoch_s.get(node_id)?;
+        Some(current_epoch_s().saturating_sub(last))
     }
 
     pub(crate) fn snapshot(&self) -> Value {
@@ -484,6 +503,13 @@ mod tests {
 
         tracker.finish("req-1", 200, 120, "OK");
         assert_eq!(tracker.active_count_for_node("peer-1"), 0);
+        assert!(
+            tracker
+                .last_activity_age_secs("peer-1")
+                .is_some_and(|age| age <= 5),
+            "recently active peer must preserve recent activity timestamp for thermal flush deferral"
+        );
+        assert!(tracker.last_activity_age_secs("unknown-peer").is_none());
 
         for idx in 2..=16 {
             let id = format!("req-{idx}");

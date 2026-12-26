@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title RustMesh v2.3.0 Universal One-Click Setup
+title RustMesh Universal One-Click Setup
 
 set "SCRIPT_PATH=%~dp0Setup-Host-Admin-And-RustMesh.ps1"
 if not exist "%SCRIPT_PATH%" (

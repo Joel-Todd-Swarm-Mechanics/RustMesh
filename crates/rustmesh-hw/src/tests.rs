@@ -823,3 +823,12 @@ use super::*;
         assert_eq!(compute_macos_wired_uma_limit_mib(16_384, 84, Some(0)), 12_288);
         assert_eq!(compute_macos_wired_uma_limit_mib(65_536, 90, Some(64_000)), 61_440);
     }
+
+    #[test]
+    fn promote_service_runtime_priority_succeeds_without_panic() {
+        let promoted = crate::promote_service_runtime_priority();
+        #[cfg(target_os = "windows")]
+        assert!(promoted, "Windows process priority promotion should succeed");
+        #[cfg(not(target_os = "windows"))]
+        let _ = promoted;
+    }

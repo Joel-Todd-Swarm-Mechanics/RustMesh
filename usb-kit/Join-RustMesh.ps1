@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Universal Plug-and-Play Windows USB Launcher for RustMesh v2.3.0 Compute Nodes.
+    Universal Plug-and-Play Windows USB Launcher for RustMesh Compute Nodes.
     Works on ANY Windows 10/11 PC across any subnet (10.x, 172.16-31.x, 192.168.x, 169.254.x,
     or remote outside-LAN Tailscale) with zero VC++ or CUDA Toolkit prerequisite.
     Auto-probes all 14 cross-vendor GPU families via `rustmesh-node tune --json`, stages binaries
@@ -51,7 +51,7 @@ if (-not $ProbeOnly -and -not $RunStaged -and -not $DryRun) {
         New-Item -ItemType Directory -Path $StageTools -Force | Out-Null
         $SrcWin = Join-Path $UsbRoot 'windows'
         if ((Test-Path -LiteralPath $SrcWin) -and ($SrcWin -ne $StageWin)) {
-            Write-Host "[0/5] Staging RustMesh v2.3.0 binaries to local SSD ($StageDir)..." -ForegroundColor Cyan
+            Write-Host "[0/5] Staging RustMesh binaries to local SSD ($StageDir)..." -ForegroundColor Cyan
             Get-Process -Name 'rustmesh-tray','rustmesh-node','rustmesh-node-live','ggml-rpc-server','rpc-server' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Milliseconds 500
             Copy-Item -Path (Join-Path $SrcWin '*') -Destination $StageWin -Recurse -Force
@@ -240,7 +240,7 @@ if ($tsIp -match '^100\.') {
 }
 
 Write-Host ""
-Write-Host "[3/5] Running v2.3.0 Hardware Inventory & Bottleneck Audit (PCIe, Power, Memory, Network)..." -ForegroundColor Cyan
+Write-Host "[3/5] Running RustMesh Hardware Inventory & Bottleneck Audit (PCIe, Power, Memory, Network)..." -ForegroundColor Cyan
 & $NodeExe audit --max-vram-pct $EffectiveMaxVramPct
 Write-Host "      Deep Chassis/BIOS/CPU/RAM/SSD inventory syncs automatically to the Primary Hub over Encrypted QUIC (11436)." -ForegroundColor DarkCyan
 
@@ -324,6 +324,6 @@ if ($DryRun) {
     exit 0
 }
 
-Write-Host "[5/5] Starting RustMesh v2.3.0 Compute Node (Ctrl-C disconnects cleanly & frees VRAM)..." -ForegroundColor Green
+Write-Host "[5/5] Starting RustMesh Compute Node (Ctrl-C disconnects cleanly & frees VRAM)..." -ForegroundColor Green
 & $NodeExe @joinArgs
 exit $LASTEXITCODE

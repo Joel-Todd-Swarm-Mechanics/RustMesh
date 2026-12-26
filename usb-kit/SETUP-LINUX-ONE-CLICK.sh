@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RustMesh v2.3.0 One-Click Persistent Linux USB Setup (99.9% Uptime Boot Persistence)
+# RustMesh One-Click Persistent Linux USB Setup (99.9% Uptime Boot Persistence)
 # Automatically installs a persistent systemd compute node service that starts on PC boot
 # and auto-restarts forever on crash (Restart=always, StartLimitIntervalSec=0).
 # Uses system systemd (/etc/systemd/system) when root or sudo is available, otherwise

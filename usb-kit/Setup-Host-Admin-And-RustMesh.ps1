@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    RustMesh v2.3.0 Universal One-Click Windows Administrator Setup & Node Provisioner.
+    RustMesh Universal One-Click Windows Administrator Setup & Node Provisioner.
     Works on ANY Windows 10/11 PC and any network subnet (10.x, 172.16-31.x, 192.168.x, 169.254.x,
     or Tailscale) without modifying OS routes, DHCP, or NIC metrics.
 
@@ -31,7 +31,7 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AllowedCidrs = @('LocalSubnet', '100.64.0.0/10')
 
 Write-Host "========================================================================" -ForegroundColor Cyan
-Write-Host "  RUSTMESH v2.3.0 - UNIVERSAL WINDOWS NODE & AUTO-TUNING SETUP" -ForegroundColor Cyan
+Write-Host "  RUSTMESH - UNIVERSAL WINDOWS NODE & AUTO-TUNING SETUP" -ForegroundColor Cyan
 Write-Host "========================================================================" -ForegroundColor Cyan
 
 # Decide optional Private/Tailscale Remote Admin policy safely
@@ -328,7 +328,7 @@ if (-not $DryRun) {
 
     $reportPath = Join-Path $localNodeDir 'NODE_HARDWARE_REPORT.txt'
     $rep = @()
-    $rep += "=== RUSTMESH v2.3.0 NODE HARDWARE & DRIVER AUDIT ($(Get-Date -Format o)) ==="
+    $rep += "=== RUSTMESH NODE HARDWARE & DRIVER AUDIT ($(Get-Date -Format o)) ==="
     if ($TuneText) {
         $rep += $TuneText
     }
@@ -343,8 +343,8 @@ if (-not $DryRun) {
     Write-Host "      [DRY-RUN] Would install binaries to $localBin and save NODE_HARDWARE_REPORT.txt." -ForegroundColor Cyan
 }
 
-# [6/6] Stage full v2.3.0 bundle to SSD, install zero-CMD Boot Auto-Start, and launch silently!
-Write-Host "[6/6] Staging v2.3.0 to local SSD & registering zero-CMD Boot Auto-Start (MaxVramPct=$DetectedMaxVramPct)..." -ForegroundColor Cyan
+# [6/6] Stage full RustMesh bundle to SSD, install zero-CMD Boot Auto-Start, and launch silently!
+Write-Host "[6/6] Staging RustMesh to local SSD & registering zero-CMD Boot Auto-Start (MaxVramPct=$DetectedMaxVramPct)..." -ForegroundColor Cyan
 $joinCall = @{
     InstallAutoStart = $true
     MaxVramPct       = $DetectedMaxVramPct

@@ -816,6 +816,13 @@ pub(crate) async fn evaluate_app_updates_from_url(
                 "update_available",
                 format!("RustMesh v{latest_version} is available (currently running v{cur_norm})."),
             )
+        } else if host_os.eq_ignore_ascii_case("macos") {
+            (
+                "update_available",
+                format!(
+                    "RustMesh v{latest_version} is available (currently running v{cur_norm}). No prebuilt macOS archive is attached yet; build natively from source in ~2 min (`git clone --depth 1 --branch {latest_tag} ... && cargo build --release --workspace`)."
+                ),
+            )
         } else {
             (
                 "update_available",

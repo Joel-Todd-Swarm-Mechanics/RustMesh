@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RustMesh v2.3.0 Full Endpoint Management Diagnostics & OOB Profile Generator (Linux / macOS)
+# RustMesh Full Endpoint Management Diagnostics & OOB Profile Generator (Linux / macOS)
 set -euo pipefail
 
 export PATH="${HOME}/.local/bin:${HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/Applications/Tailscale.app/Contents/MacOS:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
@@ -40,7 +40,7 @@ if (ss -lnt 2>/dev/null | grep -q ':22 ') || (netstat -an 2>/dev/null | grep -E 
 fi
 
 echo "========================================================================"
-echo "  RUSTMESH v2.3.0 ENDPOINT DIAGNOSTICS (${HOST_NAME} / ${OS_NAME})"
+echo "  RUSTMESH ENDPOINT DIAGNOSTICS (${HOST_NAME} / ${OS_NAME})"
 echo "========================================================================"
 echo "LAN IP          : ${LAN_IP:-unknown}"
 echo "Tailscale IP    : ${TAILSCALE_IP:-not_connected}"

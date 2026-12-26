@@ -102,7 +102,7 @@ pub fn build_windows_hub_autostart_script(
          $a = New-ScheduledTaskAction -Execute '{exec_esc}' -Argument '{args_esc}'; \
          $t1 = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; \
          $t2 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650); \
-         $s = New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable; \
+         $s = New-ScheduledTaskSettingsSet -Hidden -Priority 4 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable; \
          $tn = 'RustMesh-Hub-AutoStart'; \
          try {{ Register-ScheduledTask -TaskName $tn -Action $a -Trigger @($t1, $t2) -Settings $s -Description 'RustMesh 99.9% uptime supervised Hub service (auto-start on reboot + 1-minute watchdog, zero console window).' -Force | Out-Null }} \
          catch {{ $tn = 'RustMesh-Hub-AutoStart-' + $env:USERNAME; Register-ScheduledTask -TaskName $tn -Action $a -Trigger @($t1, $t2) -Settings $s -Description 'RustMesh per-user supervised Hub service.' -Force | Out-Null }}; \
@@ -434,9 +434,25 @@ pub fn set_hub_boot_persistence(
         let home = std::env::var("HOME").map_err(|_| "HOME not set".to_string())?;
         let agents_dir = PathBuf::from(&home).join("Library/LaunchAgents");
         let plist_path = agents_dir.join("io.rustmesh.hub.plist");
+        let plist_str = plist_path.display().to_string();
+        let uid = std::process::Command::new("id")
+            .arg("-u")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
         if !enable {
+            if let Some(ref u) = uid {
+                let _ = std::process::Command::new("launchctl")
+                    .args(["bootout", &format!("gui/{u}/io.rustmesh.hub")])
+                    .output();
+                let _ = std::process::Command::new("launchctl")
+                    .args(["bootout", &format!("user/{u}/io.rustmesh.hub")])
+                    .output();
+            }
             let _ = std::process::Command::new("launchctl")
-                .args(["unload", "-w", &plist_path.display().to_string()])
+                .args(["unload", "-w", &plist_str])
                 .output();
             let _ = std::fs::remove_file(&plist_path);
             return Ok(probe_hub_boot_persistence());
@@ -460,15 +476,40 @@ pub fn set_hub_boot_persistence(
             cfg,
         );
         std::fs::write(&plist_path, plist_xml).map_err(|e| e.to_string())?;
-        let _ = std::process::Command::new("launchctl")
-            .args(["unload", &plist_path.display().to_string()])
-            .output();
-        let st = std::process::Command::new("launchctl")
-            .args(["load", "-w", &plist_path.display().to_string()])
-            .output()
-            .map_err(|e| format!("launchctl failed: {e}"))?;
-        if !st.status.success() {
-            return Err(String::from_utf8_lossy(&st.stderr).trim().to_string());
+        let mut bootstrapped = false;
+        if let Some(ref u) = uid {
+            let _ = std::process::Command::new("launchctl")
+                .args(["bootout", &format!("gui/{u}/io.rustmesh.hub")])
+                .output();
+            let _ = std::process::Command::new("launchctl")
+                .args(["bootout", &format!("user/{u}/io.rustmesh.hub")])
+                .output();
+            let _ = std::process::Command::new("launchctl")
+                .args(["enable", &format!("gui/{u}/io.rustmesh.hub")])
+                .output();
+            if std::process::Command::new("launchctl")
+                .args(["bootstrap", &format!("gui/{u}"), &plist_str])
+                .output()
+                .is_ok_and(|o| o.status.success())
+                || std::process::Command::new("launchctl")
+                    .args(["bootstrap", &format!("user/{u}"), &plist_str])
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            {
+                bootstrapped = true;
+            }
+        }
+        if !bootstrapped {
+            let _ = std::process::Command::new("launchctl")
+                .args(["unload", &plist_str])
+                .output();
+            let st = std::process::Command::new("launchctl")
+                .args(["load", "-w", &plist_str])
+                .output()
+                .map_err(|e| format!("launchctl failed: {e}"))?;
+            if !st.status.success() {
+                return Err(String::from_utf8_lossy(&st.stderr).trim().to_string());
+            }
         }
         Ok(probe_hub_boot_persistence())
     }
@@ -496,6 +537,7 @@ mod tests {
             "127.0.0.1:11435",
         );
         assert!(win_ps.contains("--supervise-hidden"));
+        assert!(win_ps.contains("-Priority 4"));
         assert!(win_ps.contains("http://127.0.0.1:11435/livez"));
         assert!(win_ps.contains("AtLogOn"));
         assert!(win_ps.contains("RepetitionInterval (New-TimeSpan -Minutes 1)"));

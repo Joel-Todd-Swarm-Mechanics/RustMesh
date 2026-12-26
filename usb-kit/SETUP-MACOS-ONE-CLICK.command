@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RustMesh v2.3.0 One-Click Persistent macOS Apple Silicon USB Setup (Finder Double-Clickable)
+# RustMesh One-Click Persistent macOS Apple Silicon USB Setup (Finder Double-Clickable)
 # Stages rustmesh-node + multi-route ticket into ~/Library/Application Support/RustMesh,
 # installs ~/Library/LaunchAgents/com.rustmesh.node.plist (RunAtLoad + KeepAlive + ThrottleInterval=2),
 # and starts contributing Metal / TB5 RDMA compute immediately across every reboot.

@@ -1601,3 +1601,23 @@ async fn rpc_tunnel_closes_remote_tcp_immediately_without_180s_half_close_hang()
     client.close();
     hub.close();
 }
+
+#[tokio::test]
+async fn quic_transport_bbr_ack_mtu_and_loopback_tcp_tuning_succeed() {
+    assert!(configure_quic_transport(false).is_ok());
+    assert!(configure_quic_transport(true).is_ok());
+
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accept_task = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        crate::tune_loopback_tcp_stream(&stream);
+        assert!(stream.nodelay().unwrap_or(false));
+    });
+    let client = TcpStream::connect(addr).await.unwrap();
+    crate::tune_loopback_tcp_stream(&client);
+    assert!(client.nodelay().unwrap_or(false));
+    accept_task.await.unwrap();
+}

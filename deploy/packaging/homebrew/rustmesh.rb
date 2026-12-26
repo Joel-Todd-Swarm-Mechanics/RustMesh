@@ -5,7 +5,7 @@ class Rustmesh < Formula
   head "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh.git", branch: "main"
 
   # For tagged stable releases, uncomment and populate the release tarball SHA-256:
-  # url "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/archive/refs/tags/v2.3.0.tar.gz"
+  # url "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/archive/refs/tags/v2.4.2.tar.gz"
   # sha256 "<release-tarball-sha256>"
 
   depends_on "rust" => :build

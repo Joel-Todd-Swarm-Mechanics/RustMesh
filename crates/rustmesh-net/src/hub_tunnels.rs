@@ -35,9 +35,9 @@ async fn relay_metered<R: AsyncReadExt + Unpin, W: AsyncWriteExt + Unpin>(
     last_activity_ms: Arc<AtomicU64>,
     counter: Option<&AtomicU64>,
 ) {
-    // Allow large transfers to fill the original 256 KiB buffer. read_buf only
-    // initialises bytes that actually arrive, including tiny decode messages.
-    let mut buf = Vec::with_capacity(256 * 1024);
+    // Allow large tensor transfers to fill 512 KiB chunks while read_buf only
+    // touches bytes that actually arrive (zero extra work on tiny decode frames).
+    let mut buf = Vec::with_capacity(512 * 1024);
     loop {
         buf.clear();
         match reader.read_buf(&mut buf).await {
@@ -370,7 +370,7 @@ pub(crate) fn spawn_hub_loopback_tunnel(
                     continue;
                 }
             };
-            let _ = tcp.set_nodelay(true);
+            crate::tune_loopback_tcp_stream(&tcp);
             let reg_c = registry.clone();
             let nid_c = node_id.clone();
             tokio::spawn(async move {

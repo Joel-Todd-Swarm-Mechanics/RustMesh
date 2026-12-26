@@ -169,6 +169,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "join" => {
             quic_join_session::run_join_cli(&args).await?;
         }
+        "--version" | "-V" | "version" => {
+            println!("rustmesh-node {}", env!("CARGO_PKG_VERSION"));
+        }
         "listen" => {
             quic_join_session::run_listen_cli(&args).await?;
         }

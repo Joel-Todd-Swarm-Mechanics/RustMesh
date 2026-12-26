@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Universal Plug-and-Play Linux & macOS (Apple Silicon) USB Launcher for RustMesh v2.3.0
+# Universal Plug-and-Play Linux & macOS (Apple Silicon) USB Launcher for RustMesh
 # Supports:
 #   - Any local subnet (10.x, 172.16-31.x, 192.168.x, 169.254.x) AND Tailscale WAN (MTU 1200 + PMTUD)
 #   - All 14 cross-vendor GPU families via `rustmesh-node tune --json`:
@@ -29,7 +29,7 @@ DRY_RUN=0
 
 usage() {
   cat <<'EOF'
-RustMesh v2.3.0 Universal Linux & macOS Compute Node Launcher
+RustMesh Universal Linux & macOS Compute Node Launcher
 
 Usage:
   ./join-rustmesh.sh [options]
@@ -67,7 +67,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "============================================================"
-echo "  RUSTMESH v2.3.0 COMPUTE NODE - UNIVERSAL UNIX LAUNCHER"
+echo "  RUSTMESH COMPUTE NODE - UNIVERSAL UNIX LAUNCHER"
 echo "============================================================"
 
 local_usb_stage_dir() {
@@ -129,6 +129,10 @@ stage_sibling_shared_libs() {
   done
   if [[ "$OS_TYPE" == "Darwin" ]]; then
     xattr -dr com.apple.quarantine "$dst_dir" 2>/dev/null || true
+    for dylib in "$dst_dir"/*.dylib; do
+      [[ -f "$dylib" && ! -L "$dylib" ]] || continue
+      (codesign --verify --strict "$dylib" >/dev/null 2>&1 || codesign --force --sign - "$dylib" >/dev/null 2>&1 || true)
+    done
   fi
 }
 
@@ -377,7 +381,7 @@ elif [[ "$OS_TYPE" == "Darwin" ]]; then
   echo "      - macOS Apple Silicon Metal UMA (iogpu.wired_limit_mb=${WIRED_LIM}, safe cap=${MAX_VRAM_PCT}%)"
 fi
 
-echo "[3/5] Running v2.3.0 Hardware Tuning & Bottleneck Audit..."
+echo "[3/5] Running RustMesh Hardware Tuning & Bottleneck Audit..."
 if [[ -x "$NODE_BIN" ]]; then
   "$NODE_BIN" tune || true
   "$NODE_BIN" audit --max-vram-pct "$MAX_VRAM_PCT" || true
@@ -542,7 +546,7 @@ EOF
     fi
     chmod 600 "${INSTALL_DIR}/join-ticket.txt" 2>/dev/null || true
     {
-      echo "# Auto-generated RustMesh v2.3.0 hardware env"
+      echo "# Auto-generated RustMesh hardware env"
       echo "RUSTMESH_SUPERVISED=1"
       if [[ -n "${AUTO_ENV_LINES[0]+x}" ]]; then
         for kv in ${AUTO_ENV_LINES[@]+"${AUTO_ENV_LINES[@]}"}; do
@@ -558,7 +562,7 @@ EOF
     [[ -n "$NODE_NAME" ]] && NAME_FLAG="--name \"${NODE_NAME}\""
     cat > "$UNIT_FILE" <<EOF
 [Unit]
-Description=RustMesh v2.3.0 Encrypted QUIC & Tailscale Compute Node (User Service)
+Description=RustMesh Encrypted QUIC & Tailscale Compute Node (User Service)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -615,7 +619,7 @@ EOF
     sudo cp "$RESOLVED_TICKET" "$INSTALL_DIR/join-ticket.txt"
     sudo chmod 600 "$INSTALL_DIR/join-ticket.txt"
     {
-      echo "# Auto-generated RustMesh v2.3.0 hardware env"
+      echo "# Auto-generated RustMesh hardware env"
       echo "RUSTMESH_SUPERVISED=1"
       if [[ -n "${AUTO_ENV_LINES[0]+x}" ]]; then
         for kv in ${AUTO_ENV_LINES[@]+"${AUTO_ENV_LINES[@]}"}; do
@@ -631,7 +635,7 @@ EOF
     [[ -n "$NODE_NAME" ]] && NAME_FLAG="--name \"${NODE_NAME}\""
     sudo tee /etc/systemd/system/rustmesh-node.service >/dev/null <<EOF
 [Unit]
-Description=RustMesh v2.3.0 Encrypted QUIC & Tailscale Compute Node
+Description=RustMesh Encrypted QUIC & Tailscale Compute Node
 After=network-online.target tailscaled.service
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -678,5 +682,5 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-echo "[5/5] Starting RustMesh v2.3.0 Compute Node..."
+echo "[5/5] Starting RustMesh Compute Node..."
 exec "$NODE_BIN" ${JOIN_ARGS[@]+"${JOIN_ARGS[@]}"}

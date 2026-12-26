@@ -757,30 +757,49 @@ pub(crate) async fn sample_workstation_telemetry_with_cap(
     let sampled_at_epoch_ms = now_epoch_ms();
     let (warm_residents, on_disk_models) = (Vec::new(), Vec::new());
     let cap_pct = shield_pct.clamp(50, 95);
-    // On macOS Apple Silicon UMA, skip spawning NVML / nvidia-smi / rocm-smi / xpu-smi subprocesses
-    // and populate directly from `sample_all_local_gpus` (`local_gpus[0]`) without double-subtraction!
-    let nvml_fut = async move {
-        if cfg!(target_os = "macos") {
-            None
+    // Single-probe NVML fast path on Windows/Linux: avoid firing a duplicate concurrent
+    // `sample_all_local_gpus` NVML call every 1,000 ms when direct NVML already yields per-card rows.
+    let nvml_opt = if cfg!(target_os = "macos") {
+        None
+    } else {
+        tokio::time::timeout(
+            Duration::from_millis(750),
+            tokio::task::spawn_blocking(move || sample_direct_nvml(own_local_vram_mib)),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .flatten()
+    };
+    let mut local_gpus = if let Some(ref nv) = nvml_opt {
+        if !nv.devices.is_empty() {
+            let mut devs = nv.devices.clone();
+            rustmesh_hw::apply_polite_cap_to_devices(&mut devs, cap_pct);
+            devs
         } else {
             tokio::time::timeout(
-                Duration::from_millis(750),
-                tokio::task::spawn_blocking(move || sample_direct_nvml(own_local_vram_mib)),
+                Duration::from_millis(1_200),
+                tokio::task::spawn_blocking(move || {
+                    rustmesh_hw::sample_all_local_gpus(own_local_vram_mib, cap_pct)
+                }),
             )
             .await
             .ok()
             .and_then(|r| r.ok())
-            .flatten()
+            .unwrap_or_default()
         }
+    } else {
+        tokio::time::timeout(
+            Duration::from_millis(1_200),
+            tokio::task::spawn_blocking(move || {
+                rustmesh_hw::sample_all_local_gpus(own_local_vram_mib, cap_pct)
+            }),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .unwrap_or_default()
     };
-    let gpus_fut = tokio::time::timeout(
-        Duration::from_millis(1_200),
-        tokio::task::spawn_blocking(move || {
-            rustmesh_hw::sample_all_local_gpus(own_local_vram_mib, cap_pct)
-        }),
-    );
-    let (nvml_opt, gpus_res) = tokio::join!(nvml_fut, gpus_fut);
-    let mut local_gpus = gpus_res.ok().and_then(|r| r.ok()).unwrap_or_default();
 
     if cfg!(target_os = "macos")
         || local_gpus

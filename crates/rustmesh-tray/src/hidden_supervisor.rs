@@ -995,7 +995,55 @@ pub(crate) fn spawn_and_verify_swapped_child(
 /// `restart-now.flag` for OOB recovery, automatically rolls back broken staged binary updates
 /// on early crash or initial `/livez` failure, and actively restarts wedged HTTP daemons if 4
 /// consecutive `/livez` probes fail.
+/// Promotes the background supervisor (and its inherited child daemon/node processes) out of
+/// Windows Task Scheduler's default `BELOW_NORMAL_PRIORITY_CLASS` (Priority 7) + EcoQoS throttling.
+fn promote_supervisor_process_priority() {
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct ProcessPowerThrottlingState {
+            version: u32,
+            control_mask: u32,
+            state_mask: u32,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn SetPriorityClass(h_process: isize, dw_priority_class: u32) -> i32;
+            fn SetProcessInformation(
+                h_process: isize,
+                process_information_class: u32,
+                process_information: *const std::ffi::c_void,
+                process_information_size: u32,
+            ) -> i32;
+        }
+        const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
+        const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+        const PROCESS_POWER_THROTTLING: u32 = 4;
+        const CURRENT_VERSION: u32 = 1;
+        const EXECUTION_SPEED: u32 = 0x1;
+        unsafe {
+            let h = GetCurrentProcess();
+            if SetPriorityClass(h, ABOVE_NORMAL_PRIORITY_CLASS) == 0 {
+                let _ = SetPriorityClass(h, NORMAL_PRIORITY_CLASS);
+            }
+            let state = ProcessPowerThrottlingState {
+                version: CURRENT_VERSION,
+                control_mask: EXECUTION_SPEED,
+                state_mask: 0,
+            };
+            let _ = SetProcessInformation(
+                h,
+                PROCESS_POWER_THROTTLING,
+                (&state as *const ProcessPowerThrottlingState) as *const std::ffi::c_void,
+                std::mem::size_of::<ProcessPowerThrottlingState>() as u32,
+            );
+        }
+    }
+}
+
 pub(crate) fn run_supervise_hidden(args: &[String]) -> i32 {
+    promote_supervisor_process_priority();
     let Some(spec) = parse_hidden_launch_spec(args) else {
         return 2;
     };

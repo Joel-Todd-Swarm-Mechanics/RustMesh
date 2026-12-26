@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    RustMesh v2.3.0 Full Endpoint Management Diagnostics & OOB Profile Generator (Windows).
+    RustMesh Full Endpoint Management Diagnostics & OOB Profile Generator (Windows).
     Read-only health check printing network IPs, Wake-on-LAN MACs, SSH/WinRM/SMB/RDP readiness,
     GPU telemetry, commit memory headroom, and a ready-to-import RustMesh Studio OOB profile JSON.
 #>
@@ -85,7 +85,7 @@ if ($Json) {
 }
 
 Write-Host "========================================================================" -ForegroundColor Cyan
-Write-Host "  RUSTMESH v2.3.0 ENDPOINT MANAGEMENT DIAGNOSTICS ($HostName)" -ForegroundColor Cyan
+Write-Host "  RUSTMESH ENDPOINT MANAGEMENT DIAGNOSTICS ($HostName)" -ForegroundColor Cyan
 Write-Host "========================================================================" -ForegroundColor Cyan
 Write-Host "GPU                : $GpuSummary" -ForegroundColor Green
 Write-Host "Free Virtual RAM   : ${FreeVirtPct}% (healthy >= 15%)" -ForegroundColor $(if ($FreeVirtPct -lt 15) { 'Yellow' } else { 'Green' })

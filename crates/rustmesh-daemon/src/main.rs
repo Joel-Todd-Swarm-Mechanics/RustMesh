@@ -224,8 +224,29 @@ fn prepare_stream_descriptors() -> std::io::Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Escape Windows Task Scheduler's default BelowNormal (Priority 7) + EcoQoS E-core throttling
+    // so the Tokio control plane and encrypted QUIC RPC tunnels stay sub-millisecond under load.
+    let _ = rustmesh_hw::promote_service_runtime_priority();
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("--native-worker")) {
+    let first_arg = args.next();
+    if matches!(
+        first_arg.as_deref().and_then(|s| s.to_str()),
+        Some("--version" | "-V")
+    ) {
+        println!("rustmesh-daemon {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if matches!(
+        first_arg.as_deref().and_then(|s| s.to_str()),
+        Some("--help" | "-h")
+    ) {
+        println!(
+            "rustmesh-daemon {}\n\nUsage: rustmesh-daemon [--version | --help]\n\nEnvironment:\n  RUSTMESH_BIND                 HTTP/WS listen address (default 127.0.0.1:11435)\n  RUSTMESH_MESH_QUIC_BIND       QUIC mesh listen address (default 127.0.0.1:11436)\n  RUSTMESH_ENABLE_LAN_MESH=1    Enable LAN QUIC binding and signed mDNS/UDP discovery\n  RUSTMESH_RUNTIME_DIR          Override runtime state/key/telemetry directory",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+    if first_arg.as_deref() == Some(std::ffi::OsStr::new("--native-worker")) {
         let model = PathBuf::from(args.next().ok_or("Missing model path")?);
         let mut next = || {
             args.next()
@@ -930,6 +951,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let persist_path = patrol_ep_path;
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
+            let mut last_persisted_hash: Option<[u8; 32]> = None;
             loop {
                 if patrol_state.patrol_run_lock.try_lock().is_ok() {
                     // Release immediately - execute_patrol_cycle_async acquires the canonical single-flight lock
@@ -940,25 +962,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = execute_patrol_cycle_async(&patrol_state).await;
                 v2_features::maybe_trigger_auto_sync_fit_models(&patrol_state).await;
                 let _ = patrol_state.ws_notify.send(());
-                let (snap_str, next_secs) = persist_patrol
+                let (patrol_clone, next_secs) = persist_patrol
                     .lock()
-                    .map(|p| {
-                        (
-                            serde_json::to_string_pretty(&*p).ok(),
-                            p.thresholds.patrol_interval_secs.clamp(5, 300),
-                        )
-                    })
+                    .map(|p| (Some(p.clone()), p.thresholds.patrol_interval_secs.clamp(5, 300)))
                     .unwrap_or((None, 15));
-                if let Some(txt) = snap_str {
+                if let Some(snapshot) = patrol_clone {
                     let _guard = patrol_state.persist_lock.lock().await;
                     let p_path = persist_path.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
+                    let prev_hash = last_persisted_hash;
+                    if let Ok(Some(new_hash)) = tokio::task::spawn_blocking(move || {
+                        let txt = serde_json::to_string_pretty(&snapshot).ok()?;
+                        let h = *blake3::hash(txt.as_bytes()).as_bytes();
+                        if prev_hash == Some(h) {
+                            return Some(h);
+                        }
                         let tmp = p_path.with_extension(format!("json.{}.tmp", std::process::id()));
                         if std::fs::write(&tmp, txt).is_ok() {
                             let _ = std::fs::rename(&tmp, &p_path);
+                            return Some(h);
                         }
+                        None
                     })
-                    .await;
+                    .await
+                    {
+                        last_persisted_hash = Some(new_hash);
+                    }
                 }
                 tokio::time::sleep(Duration::from_secs(next_secs)).await;
             }

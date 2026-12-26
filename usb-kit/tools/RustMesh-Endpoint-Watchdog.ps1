@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    RustMesh v2.3.0 Endpoint Self-Healing & Resource Watchdog (Windows).
+    RustMesh Endpoint Self-Healing & Resource Watchdog (Windows).
     Runs silently every 1 minute via Windows Task Scheduler (zero console window).
     Responsibilities:
       1. Processes OOB `restart-now.flag` triggers from SMB/WinRM recovery even if rustmesh-tray is down.

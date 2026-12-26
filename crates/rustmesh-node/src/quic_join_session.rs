@@ -121,6 +121,7 @@ pub(crate) fn encode_powershell_utf16le_base64(script: &str) -> String {
 }
 
 pub(crate) async fn run_join_cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+            let _ = rustmesh_hw::promote_service_runtime_priority();
             let mut auto_reconnect = args.iter().any(|a| a == "--reconnect");
             let mut ticket_file_path = parse_flag_str(args, "--ticket-file");
             let pair_code_opt = parse_flag_str(args, "--code");
@@ -451,6 +452,7 @@ pub(crate) async fn run_join_cli(args: &[String]) -> Result<(), Box<dyn std::err
 /// Runs a persistent TLS 1.3 QUIC reverse-dial listener on a public/cloud compute peer so a
 /// NATted local Hub can dial outbound and authenticate strictly via Ed25519 `HubReverseHello`.
 pub(crate) async fn run_listen_cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let _ = rustmesh_hw::promote_service_runtime_priority();
     let data_dir = node_data_dir();
     std::fs::create_dir_all(&data_dir)?;
     let identity = MeshNodeIdentity::load_or_create(&data_dir.join("node_identity.key"))?;

@@ -630,7 +630,7 @@ pub(crate) async fn cluster_diagnostics_handler(State(st): State<DaemonState>) -
     );
     if tel.wddm_spill_risk
         && hub_tel_valid
-        && ((own_hub_vram_mib == 0 && (tel.external_vram_mib >= 2_048 || tel.free_vram_mib < 768))
+        && ((own_hub_vram_mib == 0 && tel.external_vram_mib >= 2_048)
             || tel.external_vram_mib >= 3_072
             || tel.free_vram_mib < 768)
     {

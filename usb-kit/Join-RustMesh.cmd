@@ -1,10 +1,10 @@
 @echo off
 setlocal
-title RustMesh v2.3.0 Compute Node (Plug-and-Play USB)
+title RustMesh Compute Node (Plug-and-Play USB)
 cd /d "%~dp0"
 
 echo ============================================================
-echo   RUSTMESH v2.3.0 COMPUTE NODE - PLUG-AND-PLAY LAUNCHER
+echo   RUSTMESH COMPUTE NODE - PLUG-AND-PLAY LAUNCHER
 echo ============================================================
 echo.
 

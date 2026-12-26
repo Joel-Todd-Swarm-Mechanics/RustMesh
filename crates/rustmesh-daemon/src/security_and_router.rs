@@ -750,10 +750,13 @@ pub(crate) async fn export_fleet_telemetry_bundle_handler(
 
 pub(crate) async fn readyz_handler(State(st): State<DaemonState>) -> impl IntoResponse {
     let tel = st.telemetry_rx.borrow().clone();
-    let ready_workers = {
-        let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
+    let sup_arc = Arc::clone(&st.supervisor);
+    let ready_workers = tokio::task::spawn_blocking(move || {
+        let mut sup = sup_arc.lock().unwrap_or_else(|p| p.into_inner());
         sup.list_workers().into_iter().filter(|w| w.ready).count()
-    };
+    })
+    .await
+    .unwrap_or(0);
     let openai_peers = st.mesh_hub.registry.openai_tunnel_peers().len();
     let mut upstream_reachable = !tel.warm_residents.is_empty();
     if !upstream_reachable && ready_workers == 0 && openai_peers == 0 {
@@ -798,8 +801,9 @@ pub(crate) async fn health_handler(
             .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()))
             .is_some_and(|tok| st.security.is_valid_token_any_scope(tok));
     let tel = st.telemetry_rx.borrow().clone();
-    let managed_os_workers: Vec<Value> = {
-        let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
+    let sup_arc = Arc::clone(&st.supervisor);
+    let managed_os_workers: Vec<Value> = tokio::task::spawn_blocking(move || {
+        let mut sup = sup_arc.lock().unwrap_or_else(|p| p.into_inner());
         sup.list_workers()
             .into_iter()
             .map(|mut w| {
@@ -820,7 +824,9 @@ pub(crate) async fn health_handler(
                 serde_json::to_value(w).unwrap_or_else(|_| json!({}))
             })
             .collect()
-    };
+    })
+    .await
+    .unwrap_or_default();
     let (active_leases, radix_hit_ratio, radix_blocks, completed_reqs, failovers, open_circuits, p50_ms, p95_ms, p99_ms) = {
         let mut eng = st.engine.lock().unwrap_or_else(|p| p.into_inner());
         let _ = eng.lease_arbiter.prune_expired_leases();

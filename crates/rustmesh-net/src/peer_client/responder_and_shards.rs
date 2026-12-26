@@ -672,7 +672,7 @@ async fn bridge_local_tcp_tunnel(
     .await
     {
         Ok(Ok(mut local_tcp)) => {
-            let _ = local_tcp.set_nodelay(true);
+            crate::tune_loopback_tcp_stream(&local_tcp);
             if write_frame(
                 q_send,
                 &MeshStreamReply::TunnelReady {
