@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -226,12 +226,12 @@ on:
       macos_runner:
         description: "GitHub macOS ARM64 runner label"
         required: false
-        default: "macos-14"
+        default: "macos-latest"
         type: choice
         options:
-          - macos-14
-          - macos-15
           - macos-latest
+          - macos-26
+          - macos-15
 
 permissions:
   contents: write
@@ -248,7 +248,7 @@ jobs:
         shell: bash
         run: |
           MAC_OS="${{ inputs.macos_runner }}"
-          [ -n "$MAC_OS" ] || MAC_OS="macos-14"
+          [ -n "$MAC_OS" ] || MAC_OS="macos-latest"
           case "${{ inputs.platforms }}" in
             macos-only)
               echo "matrix={\"include\":[{\"os\":\"${MAC_OS}\",\"target\":\"macos-aarch64\",\"ext\":\"\",\"archive_ext\":\"tar.gz\"}]}" >> "$GITHUB_OUTPUT"
@@ -995,7 +995,7 @@ mod tests {
         assert!(rel.contains("\"target\":\"linux-aarch64\""));
         assert!(rel.contains("\"target\":\"windows-x86_64\""));
         assert!(rel.contains("\\\"target\\\":\\\"macos-aarch64\\\""));
-        assert!(rel.contains("default: \"macos-14\""));
+        assert!(rel.contains("default: \"macos-latest\""));
         assert!(rel.contains("Live packaged-archive smoke test"));
         assert!(rel.contains("refusing incomplete release publish"));
         assert!(rel.contains("matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}"));
