@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: [ubuntu-latest, macos-14]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -223,6 +223,15 @@ on:
           - all
           - linux-windows
           - macos-only
+      macos_runner:
+        description: "GitHub macOS ARM64 runner label"
+        required: false
+        default: "macos-14"
+        type: choice
+        options:
+          - macos-14
+          - macos-15
+          - macos-latest
 
 permissions:
   contents: write
@@ -238,15 +247,17 @@ jobs:
       - id: set-matrix
         shell: bash
         run: |
+          MAC_OS="${{ inputs.macos_runner }}"
+          [ -n "$MAC_OS" ] || MAC_OS="macos-14"
           case "${{ inputs.platforms }}" in
             macos-only)
-              echo 'matrix={"include":[{"os":"macos-15","target":"macos-aarch64","ext":"","archive_ext":"tar.gz"}]}' >> "$GITHUB_OUTPUT"
+              echo "matrix={\"include\":[{\"os\":\"${MAC_OS}\",\"target\":\"macos-aarch64\",\"ext\":\"\",\"archive_ext\":\"tar.gz\"}]}" >> "$GITHUB_OUTPUT"
               ;;
             linux-windows)
               echo 'matrix={"include":[{"os":"ubuntu-latest","target":"linux-x86_64","ext":"","archive_ext":"tar.gz"},{"os":"ubuntu-24.04-arm","target":"linux-aarch64","ext":"","archive_ext":"tar.gz"},{"os":"windows-latest","target":"windows-x86_64","ext":".exe","archive_ext":"zip"}]}' >> "$GITHUB_OUTPUT"
               ;;
             *)
-              echo 'matrix={"include":[{"os":"ubuntu-latest","target":"linux-x86_64","ext":"","archive_ext":"tar.gz"},{"os":"ubuntu-24.04-arm","target":"linux-aarch64","ext":"","archive_ext":"tar.gz"},{"os":"windows-latest","target":"windows-x86_64","ext":".exe","archive_ext":"zip"},{"os":"macos-15","target":"macos-aarch64","ext":"","archive_ext":"tar.gz"}]}' >> "$GITHUB_OUTPUT"
+              echo "matrix={\"include\":[{\"os\":\"ubuntu-latest\",\"target\":\"linux-x86_64\",\"ext\":\"\",\"archive_ext\":\"tar.gz\"},{\"os\":\"ubuntu-24.04-arm\",\"target\":\"linux-aarch64\",\"ext\":\"\",\"archive_ext\":\"tar.gz\"},{\"os\":\"windows-latest\",\"target\":\"windows-x86_64\",\"ext\":\".exe\",\"archive_ext\":\"zip\"},{\"os\":\"${MAC_OS}\",\"target\":\"macos-aarch64\",\"ext\":\"\",\"archive_ext\":\"tar.gz\"}]}" >> "$GITHUB_OUTPUT"
               ;;
           esac
   build:
@@ -300,6 +311,65 @@ jobs:
           else
             shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256"
           fi
+      - name: Live packaged-archive smoke test (checksum, daemon boot, 50-req storm, tray, zero orphans)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="rustmesh-${{ inputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}"
+          VERIFY_DIR="$(mktemp -d)"
+          RUNTIME_DIR="$(mktemp -d)"
+          cleanup() {
+            if [ -n "${DAEMON_PID:-}" ]; then
+              kill "$DAEMON_PID" 2>/dev/null || true
+              wait "$DAEMON_PID" 2>/dev/null || true
+            fi
+            rm -rf "$VERIFY_DIR" "$RUNTIME_DIR"
+          }
+          trap cleanup EXIT
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum -c "${ARCHIVE}.sha256")
+          else
+            (cd dist && shasum -a 256 -c "${ARCHIVE}.sha256")
+          fi
+          if [ "${{ matrix.target }}" = "windows-x86_64" ]; then
+            WIN_VERIFY="$(cygpath -w "$VERIFY_DIR")"
+            WIN_RUNTIME="$(cygpath -w "$RUNTIME_DIR")"
+            powershell.exe -NoProfile -Command "Expand-Archive -Path 'dist/$ARCHIVE' -DestinationPath '$WIN_VERIFY' -Force"
+            BIN_DIR="$VERIFY_DIR"
+            NATIVE_RUNTIME="$WIN_RUNTIME"
+          else
+            tar -xzf "dist/$ARCHIVE" -C "$VERIFY_DIR"
+            BIN_DIR="$VERIFY_DIR/rustmesh-${{ inputs.tag }}-${{ matrix.target }}"
+            NATIVE_RUNTIME="$RUNTIME_DIR"
+          fi
+          "$BIN_DIR/rustmesh-node${{ matrix.ext }}" doctor --json > /dev/null
+          "$BIN_DIR/rustmesh-node${{ matrix.ext }}" tune --json > /dev/null
+          RUSTMESH_RUNTIME_DIR="$NATIVE_RUNTIME" RUSTMESH_BIND="127.0.0.1:19435" RUSTMESH_MESH_QUIC_BIND="127.0.0.1:0" RUSTMESH_AUTO_BOOTSTRAP_ENGINE="0" \
+            "$BIN_DIR/rustmesh-daemon${{ matrix.ext }}" > "$RUNTIME_DIR/daemon.log" 2>&1 &
+          DAEMON_PID=$!
+          READY=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:19435/health >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "ERROR: packaged rustmesh-daemon did not become healthy on 127.0.0.1:19435" >&2
+            cat "$RUNTIME_DIR/daemon.log" >&2 || true
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:19435/livez | grep -q '"ok":true'
+          curl -fsS http://127.0.0.1:19435/v1/rustmesh/compute-state | grep -q '"ok":true'
+          curl -fsS http://127.0.0.1:19435/v1/rustmesh/openapi.json | grep -q '"openapi":"3.1.0"'
+          "$BIN_DIR/rustmesh-node${{ matrix.ext }}" bench --concurrency 50 --daemon 127.0.0.1:19435 --control-plane
+          if [ -f "$BIN_DIR/rustmesh-tray${{ matrix.ext }}" ]; then
+            RUSTMESH_DAEMON_URL="http://127.0.0.1:19435" "$BIN_DIR/rustmesh-tray${{ matrix.ext }}" --status --json | grep -q '"online":true'
+          fi
+          kill "$DAEMON_PID" 2>/dev/null || true
+          wait "$DAEMON_PID" 2>/dev/null || true
+          DAEMON_PID=""
       - uses: actions/upload-artifact@v4
         with:
           name: rustmesh-${{ matrix.target }}
@@ -335,6 +405,18 @@ jobs:
           if [ "${#ARCHIVES[@]}" -eq 0 ]; then
             echo "ERROR: no platform release archives were produced." >&2
             exit 1
+          fi
+          if [ "${{ inputs.platforms }}" = "all" ]; then
+            for REQ in \
+              "rustmesh-${{ inputs.tag }}-windows-x86_64.zip" \
+              "rustmesh-${{ inputs.tag }}-linux-x86_64.tar.gz" \
+              "rustmesh-${{ inputs.tag }}-linux-aarch64.tar.gz" \
+              "rustmesh-${{ inputs.tag }}-macos-aarch64.tar.gz"; do
+              if [ ! -f "$REQ" ]; then
+                echo "ERROR: refusing incomplete release publish: missing required archive '$REQ'." >&2
+                exit 1
+              fi
+            done
           fi
           if ! gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
             gh release create "${{ inputs.tag }}" --target "${{ github.sha }}" --title "RustMesh ${{ inputs.tag }}" --generate-notes
@@ -909,10 +991,13 @@ mod tests {
         assert!(rel.contains("on:\n  workflow_dispatch:\n    inputs:\n      tag:\n"));
         assert!(rel.contains(&format!("default: \"v{}\"", env!("CARGO_PKG_VERSION"))));
         assert!(!rel.contains("__VERSION__"));
-        assert!(rel.contains("\"os\":\"ubuntu-latest\",\"target\":\"linux-x86_64\""));
-        assert!(rel.contains("\"os\":\"ubuntu-24.04-arm\",\"target\":\"linux-aarch64\""));
-        assert!(rel.contains("\"os\":\"windows-latest\",\"target\":\"windows-x86_64\""));
-        assert!(rel.contains("\"os\":\"macos-15\",\"target\":\"macos-aarch64\""));
+        assert!(rel.contains("\"target\":\"linux-x86_64\""));
+        assert!(rel.contains("\"target\":\"linux-aarch64\""));
+        assert!(rel.contains("\"target\":\"windows-x86_64\""));
+        assert!(rel.contains("\\\"target\\\":\\\"macos-aarch64\\\""));
+        assert!(rel.contains("default: \"macos-14\""));
+        assert!(rel.contains("Live packaged-archive smoke test"));
+        assert!(rel.contains("refusing incomplete release publish"));
         assert!(rel.contains("matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}"));
         assert!(!rel.contains("if: ${{ inputs.platforms"));
         assert!(rel.contains("windows-x86_64.zip"));

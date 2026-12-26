@@ -931,12 +931,10 @@ impl RealProcessSupervisor {
                 let wg_slots = parallel.clamp(1, 64);
                 let wg_chunk = req
                     .chunked_prefill_tokens
-                    .unwrap_or_else(|| {
-                        if free_vram_mib > 0 && free_vram_mib < 16_384 {
-                            512
-                        } else {
-                            4_096
-                        }
+                    .unwrap_or(if free_vram_mib > 0 && free_vram_mib < 16_384 {
+                        512
+                    } else {
+                        4_096
                     })
                     .clamp(256, 16_384);
 

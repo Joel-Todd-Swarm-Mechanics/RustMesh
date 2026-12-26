@@ -3759,53 +3759,53 @@
       "version": "0.103.17"
     },
     {
-      "bom-ref": "pkg:cargo/rustmesh_core@2.4.0",
+      "bom-ref": "pkg:cargo/rustmesh_core@2.4.1",
       "name": "rustmesh_core",
-      "purl": "pkg:cargo/rustmesh_core@2.4.0",
+      "purl": "pkg:cargo/rustmesh_core@2.4.1",
       "type": "application",
-      "version": "2.4.0"
+      "version": "2.4.1"
     },
     {
-      "bom-ref": "pkg:cargo/rustmesh_daemon@2.4.0",
+      "bom-ref": "pkg:cargo/rustmesh_daemon@2.4.1",
       "name": "rustmesh_daemon",
-      "purl": "pkg:cargo/rustmesh_daemon@2.4.0",
+      "purl": "pkg:cargo/rustmesh_daemon@2.4.1",
       "type": "application",
-      "version": "2.4.0"
+      "version": "2.4.1"
     },
     {
-      "bom-ref": "pkg:cargo/rustmesh_hw@2.4.0",
+      "bom-ref": "pkg:cargo/rustmesh_hw@2.4.1",
       "name": "rustmesh_hw",
-      "purl": "pkg:cargo/rustmesh_hw@2.4.0",
+      "purl": "pkg:cargo/rustmesh_hw@2.4.1",
       "type": "application",
-      "version": "2.4.0"
+      "version": "2.4.1"
     },
     {
-      "bom-ref": "pkg:cargo/rustmesh_net@2.4.0",
+      "bom-ref": "pkg:cargo/rustmesh_net@2.4.1",
       "name": "rustmesh_net",
-      "purl": "pkg:cargo/rustmesh_net@2.4.0",
+      "purl": "pkg:cargo/rustmesh_net@2.4.1",
       "type": "application",
-      "version": "2.4.0"
+      "version": "2.4.1"
     },
     {
-      "bom-ref": "pkg:cargo/rustmesh_node@2.4.0",
+      "bom-ref": "pkg:cargo/rustmesh_node@2.4.1",
       "name": "rustmesh_node",
-      "purl": "pkg:cargo/rustmesh_node@2.4.0",
+      "purl": "pkg:cargo/rustmesh_node@2.4.1",
       "type": "application",
-      "version": "2.4.0"
+      "version": "2.4.1"
     },
     {
-      "bom-ref": "pkg:cargo/rustmesh_studio@2.4.0",
+      "bom-ref": "pkg:cargo/rustmesh_studio@2.4.1",
       "name": "rustmesh_studio",
-      "purl": "pkg:cargo/rustmesh_studio@2.4.0",
+      "purl": "pkg:cargo/rustmesh_studio@2.4.1",
       "type": "application",
-      "version": "2.4.0"
+      "version": "2.4.1"
     },
     {
-      "bom-ref": "pkg:cargo/rustmesh_tray@2.4.0",
+      "bom-ref": "pkg:cargo/rustmesh_tray@2.4.1",
       "name": "rustmesh_tray",
-      "purl": "pkg:cargo/rustmesh_tray@2.4.0",
+      "purl": "pkg:cargo/rustmesh_tray@2.4.1",
       "type": "application",
-      "version": "2.4.0"
+      "version": "2.4.1"
     },
     {
       "bom-ref": "pkg:cargo/rustversion@1.0.23",
@@ -6060,9 +6060,9 @@
         }
       ],
       "name": "rustmesh",
-      "purl": "pkg:cargo/rustmesh@2.4.0",
+      "purl": "pkg:cargo/rustmesh@2.4.1",
       "type": "application",
-      "version": "2.4.0"
+      "version": "2.4.1"
     },
     "properties": [
       {
@@ -6074,12 +6074,12 @@
         "value": "0"
       }
     ],
-    "timestamp": "2026-12-25T14:47:01.874014100+00:00",
+    "timestamp": "2026-12-26T11:46:05.898055900+00:00",
     "tools": [
       {
         "name": "rustmesh-node sbom",
         "vendor": "RustMesh",
-        "version": "2.4.0"
+        "version": "2.4.1"
       }
     ]
   },

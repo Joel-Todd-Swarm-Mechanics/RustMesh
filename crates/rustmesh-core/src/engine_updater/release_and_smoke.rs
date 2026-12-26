@@ -790,7 +790,7 @@ pub(super) fn parse_llama_cpp_releases_html_sections(html: &str) -> Vec<(String,
         let tag_start = abs + NEEDLE.len();
         let rest = &html[tag_start..];
         let tag_len = rest
-            .find(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '?' | '#' | '/' | ' ' | '\n' | '\r'))
+            .find(['"', '\'', '<', '>', '?', '#', '/', ' ', '\n', '\r'])
             .unwrap_or(rest.len());
         let tag = rest[..tag_len].trim();
         if !tag.is_empty() && !positions.iter().any(|(_, existing)| existing == tag) {
@@ -849,7 +849,7 @@ pub(super) fn parse_llama_cpp_expanded_assets_html(tag: &str, html: &str, body: 
         let abs = cursor + rel;
         let rest = &html[abs..];
         let href_end = rest
-            .find(|c: char| matches!(c, '"' | '\'' | '<' | '>' | ' ' | '\n' | '\r'))
+            .find(['"', '\'', '<', '>', ' ', '\n', '\r'])
             .unwrap_or(rest.len());
         let href = &rest[..href_end];
         let raw_name = href.rsplit('/').next().unwrap_or("");

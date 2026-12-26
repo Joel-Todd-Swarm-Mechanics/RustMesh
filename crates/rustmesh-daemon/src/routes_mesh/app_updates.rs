@@ -565,6 +565,110 @@ async fn read_bounded_bytes(
     Ok(buf)
 }
 
+/// Derives `(owner, repo)` from a GitHub Releases API URL like
+/// `https://api.github.com/repos/<owner>/<repo>/releases/latest`.
+fn parse_github_owner_repo_from_api_url(api_url: &str) -> Option<(String, String)> {
+    let parsed = reqwest::Url::parse(api_url).ok()?;
+    if !parsed.host_str()?.eq_ignore_ascii_case("api.github.com") {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if segs.len() >= 3 && segs[0] == "repos" && is_valid_github_slug(segs[1]) && is_valid_github_slug(segs[2]) {
+        Some((segs[1].to_string(), segs[2].to_string()))
+    } else {
+        None
+    }
+}
+
+/// Parses `https://github.com/<owner>/<repo>/releases/expanded_assets/<tag>` HTML into a
+/// GitHub Releases API-compatible JSON object (`tag_name`, `html_url`, `assets`) so in-app
+/// update checks never fail when an IP/VPN hits unauthenticated `api.github.com` 403 limits.
+pub(crate) fn parse_github_release_expanded_assets_html(
+    owner: &str,
+    repo: &str,
+    tag: &str,
+    html: &str,
+) -> Value {
+    let prefix = format!("/{owner}/{repo}/releases/download/{tag}/");
+    let mut assets: Vec<Value> = Vec::new();
+    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut cursor = 0usize;
+    while let Some(rel) = html[cursor..].find(&prefix) {
+        let abs = cursor + rel;
+        let rest = &html[abs..];
+        let href_end = rest
+            .find(['"', '\'', '<', '>', ' ', '\n', '\r'])
+            .unwrap_or(rest.len());
+        let href = &rest[..href_end];
+        let raw_name = href.rsplit('/').next().unwrap_or("");
+        let clean_name = raw_name
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        cursor = abs + href_end.max(prefix.len());
+        if !clean_name.is_empty() && seen.insert(clean_name.clone()) {
+            assets.push(json!({
+                "name": clean_name,
+                "browser_download_url": format!("https://github.com/{owner}/{repo}/releases/download/{tag}/{clean_name}"),
+            }));
+        }
+    }
+    json!({
+        "tag_name": tag,
+        "html_url": format!("https://github.com/{owner}/{repo}/releases/tag/{tag}"),
+        "assets": assets,
+    })
+}
+
+async fn fetch_github_latest_release_via_html_fallback(
+    client: &reqwest::Client,
+    owner: &str,
+    repo: &str,
+) -> Option<Value> {
+    let latest_url = format!("https://github.com/{owner}/{repo}/releases/latest");
+    let latest_resp = client
+        .get(&latest_url)
+        .timeout(APP_UPDATE_HTTP_TIMEOUT)
+        .header(reqwest::header::USER_AGENT, app_update_user_agent())
+        .send()
+        .await
+        .ok()?;
+    if !latest_resp.status().is_success() {
+        return None;
+    }
+    let final_url = latest_resp.url().as_str().to_string();
+    let needle = format!("/{owner}/{repo}/releases/tag/");
+    let idx = final_url.find(&needle)?;
+    let tag_part = &final_url[idx + needle.len()..];
+    let tag = tag_part
+        .split(['?', '#', '/'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if tag.is_empty() {
+        return None;
+    }
+    let expanded_url = format!("https://github.com/{owner}/{repo}/releases/expanded_assets/{tag}");
+    let exp_resp = client
+        .get(&expanded_url)
+        .timeout(APP_UPDATE_HTTP_TIMEOUT)
+        .header(reqwest::header::USER_AGENT, app_update_user_agent())
+        .send()
+        .await
+        .ok()?;
+    if !exp_resp.status().is_success() {
+        return None;
+    }
+    let bytes = read_bounded_bytes(exp_resp, MAX_RELEASE_JSON_BYTES, "release assets html")
+        .await
+        .ok()?;
+    let html = String::from_utf8_lossy(&bytes);
+    Some(parse_github_release_expanded_assets_html(owner, repo, &tag, &html))
+}
+
 /// Queries a GitHub Releases API URL asynchronously without touching the global cache.
 pub(crate) async fn evaluate_app_updates_from_url(
     client: &reqwest::Client,
@@ -585,14 +689,19 @@ pub(crate) async fn evaluate_app_updates_from_url(
         }
     };
 
-    let resp = match client
+    let mut req_builder = client
         .get(&validated_url)
         .timeout(APP_UPDATE_HTTP_TIMEOUT)
         .header(reqwest::header::USER_AGENT, app_update_user_agent())
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .await
-    {
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json");
+    if let Ok(tok) = std::env::var("GITHUB_TOKEN").or_else(|_| std::env::var("GH_TOKEN")) {
+        let t = tok.trim();
+        if !t.is_empty() && validated_url.starts_with("https://api.github.com/") {
+            req_builder = req_builder.header(reqwest::header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+    }
+
+    let resp = match req_builder.send().await {
         Ok(r) => r,
         Err(e) => {
             return build_empty_status_payload(
@@ -612,33 +721,62 @@ pub(crate) async fn evaluate_app_updates_from_url(
         );
     }
 
-    if !http_status.is_success() {
-        return build_empty_status_payload(
-            "offline_or_unreachable",
-            &cur_norm,
-            format!(
-                "GitHub Releases API returned HTTP {} (rate-limited or unavailable).",
-                http_status.as_u16()
-            ),
-        );
-    }
-
-    let body_bytes = match read_bounded_bytes(resp, MAX_RELEASE_JSON_BYTES, "release metadata").await
-    {
-        Ok(b) => b,
-        Err(e) => {
-            return build_empty_status_payload("offline_or_unreachable", &cur_norm, e);
-        }
-    };
-
-    let release_json: Value = match serde_json::from_slice(&body_bytes) {
-        Ok(v) => v,
-        Err(e) => {
+    let release_json: Value = if !http_status.is_success() {
+        let rate_limited = http_status == reqwest::StatusCode::FORBIDDEN
+            || http_status == reqwest::StatusCode::TOO_MANY_REQUESTS;
+        if rate_limited {
+            if let Some((owner, repo)) = parse_github_owner_repo_from_api_url(&validated_url) {
+                if let Some(fallback_json) =
+                    fetch_github_latest_release_via_html_fallback(client, &owner, &repo).await
+                {
+                    fallback_json
+                } else {
+                    return build_empty_status_payload(
+                        "offline_or_unreachable",
+                        &cur_norm,
+                        format!(
+                            "GitHub Releases API returned HTTP {} (rate-limited or unavailable).",
+                            http_status.as_u16()
+                        ),
+                    );
+                }
+            } else {
+                return build_empty_status_payload(
+                    "offline_or_unreachable",
+                    &cur_norm,
+                    format!(
+                        "GitHub Releases API returned HTTP {} (rate-limited or unavailable).",
+                        http_status.as_u16()
+                    ),
+                );
+            }
+        } else {
             return build_empty_status_payload(
                 "offline_or_unreachable",
                 &cur_norm,
-                format!("Failed to parse GitHub Releases JSON: {e}"),
+                format!(
+                    "GitHub Releases API returned HTTP {} (rate-limited or unavailable).",
+                    http_status.as_u16()
+                ),
             );
+        }
+    } else {
+        let body_bytes =
+            match read_bounded_bytes(resp, MAX_RELEASE_JSON_BYTES, "release metadata").await {
+                Ok(b) => b,
+                Err(e) => {
+                    return build_empty_status_payload("offline_or_unreachable", &cur_norm, e);
+                }
+            };
+        match serde_json::from_slice(&body_bytes) {
+            Ok(v) => v,
+            Err(e) => {
+                return build_empty_status_payload(
+                    "offline_or_unreachable",
+                    &cur_norm,
+                    format!("Failed to parse GitHub Releases JSON: {e}"),
+                );
+            }
         }
     };
 
@@ -1924,6 +2062,37 @@ mod tests {
         assert_eq!(
             res_404["message"],
             json!("No GitHub Release published yet (running v2.3.0).")
+        );
+    }
+
+    #[test]
+    fn html_fallback_parser_extracts_all_cross_os_release_assets_and_sha256sums() {
+        let html = r#"
+            <a href="/ExampleOrg/RustMesh/releases/download/v2.4.1/rustmesh-v2.4.1-windows-x86_64.zip">win</a>
+            <a href="/ExampleOrg/RustMesh/releases/download/v2.4.1/rustmesh-v2.4.1-linux-x86_64.tar.gz">lin64</a>
+            <a href="/ExampleOrg/RustMesh/releases/download/v2.4.1/rustmesh-v2.4.1-linux-aarch64.tar.gz">linarm</a>
+            <a href="/ExampleOrg/RustMesh/releases/download/v2.4.1/rustmesh-v2.4.1-macos-aarch64.tar.gz">mac</a>
+            <a href="/ExampleOrg/RustMesh/releases/download/v2.4.1/SHA256SUMS.txt">sums</a>
+        "#;
+        let parsed =
+            parse_github_release_expanded_assets_html("ExampleOrg", "RustMesh", "v2.4.1", html);
+        assert_eq!(parsed["tag_name"], json!("v2.4.1"));
+        let mac = select_host_release_asset(&parsed, "macos", "aarch64");
+        assert_eq!(
+            mac.asset_name.as_deref(),
+            Some("rustmesh-v2.4.1-macos-aarch64.tar.gz")
+        );
+        assert!(mac.sha256sums_url.as_deref().is_some_and(|u| u.ends_with("/SHA256SUMS.txt")));
+        let win = select_host_release_asset(&parsed, "windows", "x86_64");
+        assert_eq!(
+            win.asset_name.as_deref(),
+            Some("rustmesh-v2.4.1-windows-x86_64.zip")
+        );
+        assert_eq!(
+            parse_github_owner_repo_from_api_url(
+                "https://api.github.com/repos/ExampleOrg/RustMesh/releases/latest"
+            ),
+            Some(("ExampleOrg".to_string(), "RustMesh".to_string()))
         );
     }
 }

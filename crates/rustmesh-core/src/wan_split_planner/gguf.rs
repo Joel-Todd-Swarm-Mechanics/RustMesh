@@ -271,6 +271,33 @@ fn mla_cache_bound(heads: u64, key: u64, value: u64, rank: u64) -> Option<u64> {
         .checked_add(rank)?.checked_add(key)
 }
 
+// Conservative per-token KV + compressed + indexer element bound for DSA indexed
+// attention architectures (e.g. `deepseek4` / `deepseek41`) that declare per-layer
+// `compress_ratios` alongside `head_count_kv`, `key_length`, `value_length`, and
+// optional `indexer.key_length`.
+fn dsa_indexed_mla_cache_bound(
+    kv_heads: u64,
+    key: u64,
+    value: u64,
+    compress_ratio: u64,
+    indexer_key: Option<u64>,
+) -> Option<u64> {
+    if [kv_heads, key, value].contains(&0) {
+        return None;
+    }
+    let group = key.checked_add(value)?.checked_mul(kv_heads)?;
+    let compressed = if compress_ratio > 1 {
+        group.div_ceil(compress_ratio)
+    } else {
+        0
+    };
+    let index = match indexer_key {
+        Some(k) if k > 0 => k.checked_mul(2)?,
+        _ => 0,
+    };
+    group.checked_add(compressed)?.checked_add(index)
+}
+
 // Production always uses the complete local file. An offline directory replay
 // can supply the exact object length verified from its HTTP Content-Range.
 fn read_directory(path: &Path, object_length: Option<u64>) -> Result<Directory, String> {
@@ -757,6 +784,28 @@ pub(super) fn parse_shards(
             blocks[i].kv_elements = rows;
             continue;
         }
+        let dsa_indexed_mla = !recurrent[i]
+            && !shared_cache
+            && matches!(architecture.as_str(), "deepseek4" | "deepseek41")
+            && has_attention[i];
+        if dsa_indexed_mla {
+            let positive = |suffix| value(suffix).filter(|&v| v > 0);
+            let ratio = value("attention.compress_ratios").unwrap_or(0);
+            let rows = (|| {
+                dsa_indexed_mla_cache_bound(
+                    positive("attention.head_count_kv")?,
+                    positive("attention.key_length")?,
+                    positive("attention.value_length")?,
+                    ratio,
+                    positive("attention.indexer.key_length"),
+                )
+            })();
+            if rows.is_some() {
+                blocks[i].specialised_attention = true;
+                blocks[i].kv_elements = rows;
+                continue;
+            }
+        }
         let ordinary_mla = !recurrent[i] && !shared_cache
             && value("attention.kv_lora_rank").is_some_and(|v| v > 0)
             && value("attention.compress_ratios").is_none_or(|v| v <= 1)
@@ -852,5 +901,13 @@ mod bounds_tests {
         assert_eq!(mla_cache_bound(8, 64, 32, 128), Some(960));
         assert_eq!(mla_cache_bound(0, 64, 32, 128), None);
         assert_eq!(mla_cache_bound(u64::MAX, 64, 32, 128), None);
+    }
+
+    #[test]
+    fn dsa_indexed_mla_bound_covers_kv_compressed_and_indexer_rows() {
+        assert_eq!(dsa_indexed_mla_cache_bound(1, 512, 512, 0, Some(128)), Some(1280));
+        assert_eq!(dsa_indexed_mla_cache_bound(1, 512, 512, 4, Some(128)), Some(1536));
+        assert_eq!(dsa_indexed_mla_cache_bound(1, 512, 512, 128, Some(128)), Some(1288));
+        assert_eq!(dsa_indexed_mla_cache_bound(0, 512, 512, 4, Some(128)), None);
     }
 }

@@ -137,7 +137,7 @@ pub(crate) fn compute_live_cluster_pooled_moe_plan(
     } else {
         Vec::new()
     };
-    let peers: Vec<rustmesh_core::ClusterEndpointVramSlice> = candidates
+    let all_peers: Vec<(bool, rustmesh_core::ClusterEndpointVramSlice)> = candidates
         .into_iter()
         .filter(|p| p.auth_verified && p.last_rpc_tunnel_error.is_none())
         .filter_map(|p| {
@@ -146,16 +146,43 @@ pub(crate) fn compute_live_cluster_pooled_moe_plan(
             if usable_gb < 1.5 {
                 return None;
             }
-            Some(rustmesh_core::ClusterEndpointVramSlice {
-                node_id: p.node.node_id,
-                gpu_model: p.node.gpu_model,
-                usable_vram_gb: usable_gb,
-                mem_bandwidth_gbps: p.node.mem_bandwidth_gbps,
-                rpc_tunnel_endpoint: Some(ep),
-                rtt_ms: p.node.rtt_ms,
-            })
+            let is_wired = !matches!(
+                p.node.interconnect,
+                rustmesh_core::InterconnectTier::WifiOrWanOverlay
+            ) && p.connection_route != "tailscale_encrypted_wan";
+            Some((
+                is_wired,
+                rustmesh_core::ClusterEndpointVramSlice {
+                    node_id: p.node.node_id,
+                    gpu_model: p.node.gpu_model,
+                    usable_vram_gb: usable_gb,
+                    mem_bandwidth_gbps: p.node.mem_bandwidth_gbps,
+                    rpc_tunnel_endpoint: Some(ep),
+                    rtt_ms: p.node.rtt_ms,
+                },
+            ))
         })
         .collect();
+    let safe_hub_ram_gb = if unified_memory {
+        0.0
+    } else {
+        (hub_free_ram_gb - os_ram_reserve_gb).max(0.0)
+    };
+    let wired_vram_gb: f64 = all_peers
+        .iter()
+        .filter(|(w, _)| *w)
+        .map(|(_, s)| s.usable_vram_gb)
+        .sum();
+    let has_wired = all_peers.iter().any(|(w, _)| *w);
+    let peers: Vec<rustmesh_core::ClusterEndpointVramSlice> =
+        if has_wired && (hub_usable_vram_gb + wired_vram_gb + safe_hub_ram_gb) >= total_model_gb {
+            all_peers
+                .into_iter()
+                .filter_map(|(w, s)| w.then_some(s))
+                .collect()
+        } else {
+            all_peers.into_iter().map(|(_, s)| s).collect()
+        };
     rustmesh_core::plan_cluster_pooled_moe_for_model(
         &rustmesh_core::ClusterPooledMoeRequest {
             model_id: model_id.to_string(),
@@ -868,6 +895,7 @@ pub(crate) async fn freetoken_serve_handler(
             model: model.clone(),
             served_model_alias: payload
                 .get("served_model_alias")
+                .or_else(|| payload.get("alias"))
                 .and_then(Value::as_str)
                 .map(str::to_string)
                 .or_else(|| Some(model.clone())),
@@ -929,6 +957,7 @@ pub(crate) async fn freetoken_serve_handler(
             model: model.clone(),
             served_model_alias: payload
                 .get("served_model_alias")
+                .or_else(|| payload.get("alias"))
                 .and_then(Value::as_str)
                 .map(str::to_string)
                 .or_else(|| Some(model.clone())),

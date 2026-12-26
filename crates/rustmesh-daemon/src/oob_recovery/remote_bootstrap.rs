@@ -564,14 +564,12 @@ pub fn build_cross_os_one_click_deploy_script(
             )
         };
         let autostart_block = if cfg.install_autostart {
-            format!(
-                "$tArgs=\"{node_args}\";$act=New-ScheduledTaskAction -Execute $bin -Argument $tArgs;$trg=New-ScheduledTaskTrigger -AtLogOn;$set=New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1);Register-ScheduledTask -TaskName 'RustMesh-Node-AutoStart' -Action $act -Trigger $trg -Settings $set -Force -EA SilentlyContinue|Out-Null;Start-ScheduledTask -TaskName 'RustMesh-Node-AutoStart' -EA SilentlyContinue;Start-Sleep -Seconds 2;"
-            )
+            "$act=New-ScheduledTaskAction -Execute $bin -Argument $tArgs;$trg=New-ScheduledTaskTrigger -AtLogOn;$set=New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1);Register-ScheduledTask -TaskName 'RustMesh-Node-AutoStart' -Action $act -Trigger $trg -Settings $set -Force -EA SilentlyContinue|Out-Null;Start-ScheduledTask -TaskName 'RustMesh-Node-AutoStart' -EA SilentlyContinue;Start-Sleep -Seconds 2;".to_string()
         } else {
             String::new()
         };
         Ok(format!(
-            "$ErrorActionPreference='Stop';$raw=[Convert]::FromBase64String('{b64_ticket}');$d=Join-Path $env:LOCALAPPDATA 'RustMesh\\usb-node';New-Item -ItemType Directory -Path $d -Force|Out-Null;$ticketPath=Join-Path $d 'join-ticket.txt';[IO.File]::WriteAllBytes($ticketPath,$raw);$sysRm=Join-Path $env:SystemDrive 'RustMesh';if(Test-Path $sysRm){{[IO.File]::WriteAllBytes((Join-Path $sysRm 'join-ticket.txt'),$raw)}};$cands=@((Join-Path $env:LOCALAPPDATA 'RustMesh\\bin\\rustmesh-node.exe'),(Join-Path $env:LOCALAPPDATA 'RustMesh\\usb-node\\windows\\rustmesh-node.exe'),(Join-Path $sysRm 'windows\\rustmesh-node-live.exe'));$bin=($cands|Where-Object{{Test-Path $_}}|Select-Object -First 1);{dl_block}if(-not $bin){{throw 'RUSTMESH_NODE_NOT_INSTALLED'}};try{{& $bin harden|Out-Null}}catch{{}};{pin_emit_block}Get-Process -Name 'rustmesh-node*' -EA SilentlyContinue|Stop-Process -Force -EA SilentlyContinue;Start-Sleep -Milliseconds 400;{autostart_block}if(-not (Get-Process -Name 'rustmesh-node*' -EA SilentlyContinue)){{Start-Process -FilePath $bin -ArgumentList \"{node_args}\" -WindowStyle Hidden}};Write-Output 'RUSTMESH_ONE_CLICK_DEPLOY_OK'"
+            "$ErrorActionPreference='Stop';$raw=[Convert]::FromBase64String('{b64_ticket}');$d=Join-Path $env:LOCALAPPDATA 'RustMesh\\usb-node';New-Item -ItemType Directory -Path $d -Force|Out-Null;$ticketPath=Join-Path $d 'join-ticket.txt';[IO.File]::WriteAllBytes($ticketPath,$raw);$sysRm=Join-Path $env:SystemDrive 'RustMesh';if(Test-Path $sysRm){{[IO.File]::WriteAllBytes((Join-Path $sysRm 'join-ticket.txt'),$raw)}};$cands=@((Join-Path $env:LOCALAPPDATA 'RustMesh\\bin\\rustmesh-node.exe'),(Join-Path $env:LOCALAPPDATA 'RustMesh\\usb-node\\windows\\rustmesh-node.exe'),(Join-Path $sysRm 'windows\\rustmesh-node-live.exe'));$bin=($cands|Where-Object{{Test-Path $_}}|Select-Object -First 1);{dl_block}if(-not $bin){{throw 'RUSTMESH_NODE_NOT_INSTALLED'}};try{{& $bin harden|Out-Null}}catch{{}};{pin_emit_block}Get-Process -Name 'rustmesh-node*' -EA SilentlyContinue|Stop-Process -Force -EA SilentlyContinue;Start-Sleep -Milliseconds 400;$tArgs=\"{node_args}\";{autostart_block}if(-not (Get-Process -Name 'rustmesh-node*' -EA SilentlyContinue)){{try{{$r=Invoke-CimMethod Win32_Process Create @{{CommandLine=\"`\"$bin`\" $tArgs\"}};if($r.ReturnValue -ne 0){{throw $r.ReturnValue}}}}catch{{Start-Process -FilePath $bin -ArgumentList $tArgs -WindowStyle Hidden}}}};Write-Output 'RUSTMESH_ONE_CLICK_DEPLOY_OK'"
         ))
     } else if os_l.contains("mac") || os_l.contains("darwin") {
         let dl_block = if cfg.bootstrap_if_missing {
@@ -1822,6 +1820,10 @@ en1: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
         assert!(
             start_task_pos < sleep_pos && sleep_pos < fallback_pos,
             "Start-ScheduledTask -> Start-Sleep -Seconds 2 -> Get-Process fallback ordering required"
+        );
+        assert!(
+            win_auto.contains("Invoke-CimMethod Win32_Process Create"),
+            "Windows SSH fallback must detach via Win32_Process.Create so OpenSSH job teardown cannot kill rustmesh-node"
         );
 
         let mut win_no_auto_cfg = base_cfg.clone();

@@ -1,6 +1,6 @@
-# Project Status (`v2.3.0`)
+# Project Status (`v2.4.1`)
 
-Updated: 2026-12-23
+Updated: 2026-12-26
 
 ## Current Application Interface
 
@@ -8,7 +8,7 @@ RustMesh Studio (`rustmesh-studio`) provides the native 60 FPS `eframe`/`egui` o
 
 ## Engineering Readiness Summary
 
-RustMesh is a 7-crate pure-Rust distributed GPU and memory mesh (`rustmesh-core`, `rustmesh-hw`, `rustmesh-net`, `rustmesh-daemon`, `rustmesh-node`, `rustmesh-studio`, `rustmesh-tray`; `219` modular `.rs` files, `347` automated unit and integration tests, `0` Clippy warnings, `0` production panics) built around loopback-only inference isolation, Mutual-Ed25519 QUIC TLS 1.3 tunnels, in-app GitHub Release update checks, thermal hysteresis protection, offline black-box flight recording, and optional Model-Assisted Fleet Diagnostics.
+RustMesh is a 7-crate pure-Rust distributed GPU and memory mesh (`rustmesh-core`, `rustmesh-hw`, `rustmesh-net`, `rustmesh-daemon`, `rustmesh-node`, `rustmesh-studio`, `rustmesh-tray`; `220` modular `.rs` files, `353` automated unit and integration tests passing, `0` Clippy warnings, `0` production panics, `0` `repo-audit` hits) built around loopback-only inference isolation, Mutual-Ed25519 QUIC TLS 1.3 tunnels, rate-limit-resilient in-app GitHub Release update checks, live 4-OS packaged-archive CI smoke verification, thermal hysteresis protection, offline black-box flight recording, and optional Model-Assisted Fleet Diagnostics.
 
 Capabilities below are separated strictly into **Live-Verified on Physical Hardware** and **Compiled & Unit-Tested (Community Silicon Verification Welcome)**, followed by known open gaps.
 
@@ -16,9 +16,11 @@ Capabilities below are separated strictly into **Live-Verified on Physical Hardw
 
 Verified end-to-end across **18 physical GPUs spanning 7 operating systems** (`Windows 11`, `Windows Server 2022`, `Ubuntu 24.04/22.04 x86_64 & ARM64`, `Debian 12`, `Rocky Linux 9.9 SELinux`, and bare-metal `macOS 27.2/27.3 Apple M4 & M6 Metal 4`) plus a 7-node cross-region Tailscale WireGuard cluster (full PCI IDs, VBIOS firmware, drivers, and measurements in [docs/PROVEN_COMPATIBILITY_MATRIX.md](docs/PROVEN_COMPATIBILITY_MATRIX.md)):
 
-- **3-GPU Simultaneous Pool & Unified Multi-Slot KV Sharing (`RTX 4090 + RTX 3090 + RTX 3070M`, `llama.cpp b13633`):** Peak **`595.0 combined decode tok/s`** simultaneously (`224.4` + `130.2` + `240.4 tok/s`, up **`+16.0%`** vs `512.7 tok/s` on `b13525`, `0` misroutes) over encrypted QUIC OpenAI tunnels. Enabling `--kv-unified --cache-reuse 0` lifted 4-slot shared-prefix bursts by **`+59.6%`** (`6.5x` lower prompt latency, `24/24` prefix cache hits by Cycle 3) and single-stream `Gemma4-26B` reached **`217.7 tok/s`** (`520.0 tok/s` prefill).
+- **3-GPU Simultaneous Pool, `b13718` Gains & Unified Multi-Slot KV Sharing (`RTX 4090 + RTX 3090 + RTX 3070M`):** Single RTX 4090 `Gemma4-26B-A4B Q4_K_M` jumped to **`222.65 avg / 255.10 peak tok/s`** on `llama.cpp b13718` (**`+2.3%` avg / `+13.7%` peak** vs `217.7 / 224.4` on `b13633`, `837.6` peak prefill) and `Loyal-Puli-30B Q4_K_M` rose to **`41.68 avg tok/s`** (`+2.2%` vs `b13709`). Simultaneous 3-GPU serving reached **`528.12 avg / 561.80 peak tok/s`** on `b13718` (Hub 4090 **`241.96 peak tok/s`**, `+7.8%`; `595.0 tok/s` burst on `b13633`), and `45m` 6-stream soak delivered **`471.1 avg / 763.9 peak tok/s`** (`1,261/1,263`, `99.84%`, `322,655` tokens). Enabling `--kv-unified --cache-reuse 0` lifted 4-slot shared-prefix bursts by **`+59.6%`** (`6.5x` lower prompt latency).
 - **Cooperative Multi-Machine Splits (Windows, Linux, and macOS):**
-  - `29.8 GB Qwen4-35B-A3B` across `RTX 4090 + RTX 3090` (`1 GbE`, `0.40 ms` RTT, Mutual-Ed25519 QUIC RPC `b13633`): **`62.5 tok/s` avg / `77.7 tok/s` peak decode** (up **`+16.4%` avg / `+44.6%` peak** vs `53.7 tok/s` on `b13525`). Also verified 3-machine heterogeneous Direct Ethernet + Wi-Fi 6 split (`9.11 tok/s`, confirming why Smart Fit advises wired-only splits).
+  - `32.82 GB Mistral-5-Nano-95B-A7B-Unbound IQ2_M` across `RTX 4090 + RTX 3090` (`1 GbE` Direct, Mutual-Ed25519 QUIC RPC `b13718` / `b13709`): **`67.9-70.8 avg / 78.82 peak tok/s` decode** (`83/83` over `20m` + `39/39` over `10m` `v2.4.1` soak with `400/400` 200-req storm passes, `0` burst stalls).
+  - `29.8 GB Qwen4-35B-A3B` across `RTX 4090 + RTX 3090` (`1 GbE`, `0.40 ms` RTT, Mutual-Ed25519 QUIC RPC `b13718` / `b13633`): **`62.51 avg / 72.8-77.7 peak tok/s` decode** (up **`+16.4%` avg / `+44.6%` peak** vs `53.7 tok/s` on `b13525`). Also verified 3-machine heterogeneous Direct Ethernet + Wi-Fi 6 split (`9.11 tok/s`, confirming why Smart Fit and wired-interconnect filtering keep Wi-Fi peers off wired RPC splits).
+- **Native Linux Fresh-Install Archive & `WarpGrid v0.11.1` Verification:** Downloaded and SHA-256-verified the published Linux `x86_64` archive on Ubuntu 24.04 (`100/100` storm in `57 ms`, `1,754 req/s`, `livez_max=56 us`, `0` stalls, `rustmesh-tray --status --json` online) and live-verified `WarpGrid v0.11.1` loopback-only (`127.0.0.1:11440`, zero LAN WarpLink, `17.06 avg / 17.87 peak tok/s`, `4/4`).
   - `41.5 GB Ornith-1.5-122B` across `RTX 4090 + RTX 3090 + 192 GB DDR5`: **`51.2 tok/s` decode / `47.2 tok/s` prefill** (`+30%` over 1 GPU).
   - `42.5 GB Llama-3.3-70B` across `2x RTX 5090` (64 GB): **`32.2 tok/s` decode / `483.1 tok/s` prefill** (exceeding a single 80 GB H100 PCIe at `27.6 tok/s`); across `2x A100-40GB`: **`21.2 tok/s` decode**.
   - `16 GiB Gemma-4-26B-A4B` across **2 bare-metal Apple Silicon Macs (`M4 16 GB + M6 16 GB Metal 4`, `0.82 ms` RTT, bandwidth-matched `58,42` split)**: **`23.0 tok/s` decode / `63.0 tok/s` prefill** (`68%/68%` balanced GPU load, `0` stalls), plus `64 MiB` BLAKE3 QUIC shard streaming and signed QUIC OTA swaps under `launchd`.

@@ -8,7 +8,7 @@ Set up a single machine or multi-machine encrypted GPU compute pool in under 3 m
 
 - **Rust 1.88+** (`rustup.rs`) if compiling from source
 - **A supported local inference engine** on `PATH` or alongside the RustMesh binaries (RustMesh also downloads and SHA-256 verifies `llama-server` and `ggml-rpc-server` automatically on first Hub launch):
-  - `llama-server` / `ggml-rpc-server` (`llama.cpp b13709+`, `ik_llama.cpp`, **Betelgeuse `v0.10.1`**, or **Strata `v0.2.42`**)
+  - `llama-server` / `ggml-rpc-server` (`llama.cpp b13718+`, `ik_llama.cpp`, **Betelgeuse `v0.10.1`**, or **Strata `v0.2.42`**)
   - Optional: `warpgrid` (**WarpGrid `v0.11.1+`** loopback-only C++20 GPU engine via native Linux/macOS or WSL2 CUDA bridge), `ft serve` (**FreeToken** `[EXPERIMENTAL]` Apache-2.0 `q*` RAM + GPU MoE serving on Linux or WSL2; Windows and macOS also run `q*` natively through `llama-server` without WSL2), `magnitude serve` (**Magnitude `0.3.52`** Apache-2.0 3-tier NVMe MoE streaming), `mistralrs-server`, `ExLlamaV3`, Apple **MLX**, or **vLLM / SGLang**
 - **Windows build dependencies:** Visual Studio 2022 Build Tools (`Desktop development with C++` + Windows 10/11 SDK).
 - **Linux build & runtime dependencies:** No OpenSSL headers required (RustMesh uses pure-Rust `rustls`). For prebuilt `llama-server` archives, install `libgomp1` (`sudo apt-get install -y libgomp1` on Debian/Ubuntu; `sudo dnf install -y libgomp` on Fedora/Rocky). Building `rustmesh-studio` from source requires `pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev`.
@@ -37,7 +37,7 @@ cargo build --release --workspace
 ./target/release/rustmesh-node install --desktop-shortcut
 ```
 
-This compiles all four executables in `target/release/` (`220` modular `.rs` source files across `7` crates, `320+` automated tests):
+This compiles all four executables in `target/release/` (`220` modular `.rs` source files across `7` crates, `350+` automated tests):
 - `rustmesh-studio`: Native 60 FPS GPU desktop control plane (`~9.1 MB`)
 - `rustmesh-daemon`: Local OpenAI-compatible & native orchestration gateway (`127.0.0.1:11435`) & QUIC Hub (`:11436`)
 - `rustmesh-node`: Cross-platform GPU compute peer CLI, doctor & auto-tuner
