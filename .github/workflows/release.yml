@@ -17,12 +17,14 @@ on:
           - linux-windows
           - macos-only
       macos_runner:
-        description: "GitHub macOS ARM64 runner label"
+        description: "GitHub macOS runner label (arm64 native or intel universal-SDK arm64 cross-compile)"
         required: false
         default: "macos-latest"
         type: choice
         options:
           - macos-latest
+          - macos-15-intel
+          - macos-26-intel
           - macos-26
           - macos-15
 
@@ -66,7 +68,19 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
       - uses: dtolnay/rust-toolchain@stable
       - name: Build release binaries
-        run: cargo build --release --workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.target }}" = "macos-aarch64" ] && [ "$(uname -m)" != "arm64" ]; then
+            rustup target add aarch64-apple-darwin
+            cargo build --release --workspace
+            cargo build --release --workspace --target aarch64-apple-darwin
+            for bin in rustmesh-daemon rustmesh-node rustmesh-studio rustmesh-tray; do
+              file "target/aarch64-apple-darwin/release/$bin" | grep -q 'arm64'
+            done
+          else
+            cargo build --release --workspace
+          fi
       - name: Run workspace unit tests and host silicon CLI smoke check
         shell: bash
         run: |
@@ -79,17 +93,21 @@ jobs:
           RUSTMESH_REPO_URL: "https://github.com/${{ github.repository }}"
         run: |
           set -euo pipefail
+          BIN_SRC="target/release"
+          if [ "${{ matrix.target }}" = "macos-aarch64" ] && [ "$(uname -m)" != "arm64" ]; then
+            BIN_SRC="target/aarch64-apple-darwin/release"
+          fi
           STAGE="dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}"
           mkdir -p "$STAGE"
           for bin in rustmesh-daemon rustmesh-node rustmesh-studio; do
-            cp "target/release/${bin}${{ matrix.ext }}" "$STAGE/"
+            cp "$BIN_SRC/${bin}${{ matrix.ext }}" "$STAGE/"
           done
-          if [ -f "target/release/rustmesh-tray${{ matrix.ext }}" ]; then
-            cp "target/release/rustmesh-tray${{ matrix.ext }}" "$STAGE/"
+          if [ -f "$BIN_SRC/rustmesh-tray${{ matrix.ext }}" ]; then
+            cp "$BIN_SRC/rustmesh-tray${{ matrix.ext }}" "$STAGE/"
           fi
           cp LICENSE NOTICE AUTHORS.md CITATION.cff README.md "$STAGE/"
           cp -r usb-kit "$STAGE/"
-          "./target/release/rustmesh-node${{ matrix.ext }}" sbom --cargo-lock Cargo.lock --artifacts-dir target/release --out "dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}.cdx.json"
+          "./target/release/rustmesh-node${{ matrix.ext }}" sbom --cargo-lock Cargo.lock --artifacts-dir "$BIN_SRC" --out "dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}.cdx.json"
           if [ "${{ matrix.target }}" = "windows-x86_64" ]; then
             ARCHIVE="rustmesh-${{ inputs.tag }}-windows-x86_64.zip"
             (cd "$STAGE" && powershell.exe -NoProfile -Command "Compress-Archive -Path * -DestinationPath '../$ARCHIVE' -Force")
@@ -135,10 +153,18 @@ jobs:
             BIN_DIR="$VERIFY_DIR/rustmesh-${{ inputs.tag }}-${{ matrix.target }}"
             NATIVE_RUNTIME="$RUNTIME_DIR"
           fi
-          "$BIN_DIR/rustmesh-node${{ matrix.ext }}" doctor --json > /dev/null
-          "$BIN_DIR/rustmesh-node${{ matrix.ext }}" tune --json > /dev/null
+          if [ "${{ matrix.target }}" = "macos-aarch64" ] && [ "$(uname -m)" != "arm64" ]; then
+            for bin in rustmesh-daemon rustmesh-node rustmesh-studio rustmesh-tray; do
+              file "$BIN_DIR/$bin" | grep -q 'Mach-O 64-bit executable arm64'
+            done
+            RUN_DIR="$PWD/target/release"
+          else
+            RUN_DIR="$BIN_DIR"
+          fi
+          "$RUN_DIR/rustmesh-node${{ matrix.ext }}" doctor --json > /dev/null
+          "$RUN_DIR/rustmesh-node${{ matrix.ext }}" tune --json > /dev/null
           RUSTMESH_RUNTIME_DIR="$NATIVE_RUNTIME" RUSTMESH_BIND="127.0.0.1:19435" RUSTMESH_MESH_QUIC_BIND="127.0.0.1:0" RUSTMESH_AUTO_BOOTSTRAP_ENGINE="0" \
-            "$BIN_DIR/rustmesh-daemon${{ matrix.ext }}" > "$RUNTIME_DIR/daemon.log" 2>&1 &
+            "$RUN_DIR/rustmesh-daemon${{ matrix.ext }}" > "$RUNTIME_DIR/daemon.log" 2>&1 &
           DAEMON_PID=$!
           READY=0
           for _ in $(seq 1 40); do
@@ -156,9 +182,9 @@ jobs:
           curl -fsS http://127.0.0.1:19435/livez | grep -q '"ok":true'
           curl -fsS http://127.0.0.1:19435/v1/rustmesh/compute-state | grep -q '"ok":true'
           curl -fsS http://127.0.0.1:19435/v1/rustmesh/openapi.json | grep -q '"openapi":"3.1.0"'
-          "$BIN_DIR/rustmesh-node${{ matrix.ext }}" bench --concurrency 50 --daemon 127.0.0.1:19435 --control-plane
-          if [ -f "$BIN_DIR/rustmesh-tray${{ matrix.ext }}" ]; then
-            RUSTMESH_DAEMON_URL="http://127.0.0.1:19435" "$BIN_DIR/rustmesh-tray${{ matrix.ext }}" --status --json | grep -q '"online":true'
+          "$RUN_DIR/rustmesh-node${{ matrix.ext }}" bench --concurrency 50 --daemon 127.0.0.1:19435 --control-plane
+          if [ -f "$RUN_DIR/rustmesh-tray${{ matrix.ext }}" ]; then
+            RUSTMESH_DAEMON_URL="http://127.0.0.1:19435" "$RUN_DIR/rustmesh-tray${{ matrix.ext }}" --status --json | grep -q '"online":true'
           fi
           kill "$DAEMON_PID" 2>/dev/null || true
           wait "$DAEMON_PID" 2>/dev/null || true
