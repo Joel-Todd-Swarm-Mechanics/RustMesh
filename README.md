@@ -10,6 +10,7 @@ Turn mixed desktops, homelab servers, laptops, and Apple Silicon Macs into one e
 [![Version](https://img.shields.io/badge/version-2.4.2-0ea5e9?style=flat-square)](https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-22c55e?style=flat-square)](LICENSE)
 [![Hardware Verified](https://img.shields.io/badge/live--verified-18%20GPUs%20%7C%207%20OSes-8b5cf6?style=flat-square)](docs/PROVEN_COMPATIBILITY_MATRIX.md)
+[![M8ven Score](https://m8ven.ai/badge/mcp/joel-todd-swarm-mechanics-rustmesh-e6ssyp?v=2ce556f4472d2c1785427a04ac10c238)](https://m8ven.ai/mcp/joel-todd-swarm-mechanics-rustmesh-e6ssyp?s=readme)
 
 [Quickstart](#quickstart) · [Standout Architecture](#standout-architecture) · [Live Benchmarks & 1 GbE Reality](#live-benchmarks--interconnect-reality) · [Native API & MCP](#api--mcp-server) · [Untested Hardware & Help Wanted](#what-we-couldnt-test-yet--join-the-build) · [Docs](#documentation)
 
