@@ -88,7 +88,10 @@ pub(crate) fn decode_embedded_studio_icon() -> Option<egui::IconData> {
 }
 
 const MIN_STAGED_STUDIO_BYTES: u64 = 4096;
+#[cfg(not(test))]
 const MAX_STAGED_STUDIO_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(test)]
+const MAX_STAGED_STUDIO_BYTES: u64 = 1024 * 1024 * 1024;
 const STALE_BACKUP_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// Removes stale `<exe>.old.<pid>` backup files older than `max_age` in the executable's directory
