@@ -378,7 +378,10 @@ pub fn assess_verification_status(gpu_model: &str, os_family: &str) -> String {
     let low = gpu_model.to_ascii_lowercase();
     let is_windows = os_family.eq_ignore_ascii_case("windows");
     let is_linux = os_family.eq_ignore_ascii_case("linux");
+    let is_macos = os_family.eq_ignore_ascii_case("macos");
     let is_mobile = low.contains("laptop") || low.contains("mobile") || low.contains("max-q");
+    let is_apple_untested_tier =
+        low.contains("pro") || low.contains("max") || low.contains("ultra");
     let verified_windows = is_windows
         && (low.contains("4090")
             || low.contains("3090")
@@ -399,7 +402,11 @@ pub fn assess_verification_status(gpu_model: &str, os_family: &str) -> String {
             || has_model_token(&low, "v100")
             || low.contains("tesla t4")
             || (low.contains("tesla p4") && !has_model_token(&low, "p40")));
-    if verified_windows || verified_linux {
+    let verified_macos = is_macos
+        && low.contains("apple")
+        && !is_apple_untested_tier
+        && (has_model_token(&low, "m4") || has_model_token(&low, "m6"));
+    if verified_windows || verified_linux || verified_macos {
         "LIVE_VERIFIED".to_string()
     } else {
         "COMMUNITY_VERIFICATION_WELCOME".to_string()

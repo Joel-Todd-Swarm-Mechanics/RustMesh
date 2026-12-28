@@ -404,7 +404,7 @@ async fn chat(State(worker): State<Arc<Worker>>, Json(body): Json<Value>) -> Res
             })?;
             // Prefill computes the first logit. Only subsequent tokens consume decode passes.
             let decoded = usage.completion_tokens.saturating_sub(1);
-            let rate = |tokens: usize, ms: f64| (tokens > 0 && ms > 0.0).then(|| tokens as f64 * 1000.0 / ms);
+            let rate = |tokens: usize, ms: f64| (tokens > 0 && ms > 0.0).then_some(tokens as f64 * 1000.0 / ms);
             let cuda = model.cuda_status();
             let finish = if usage.stopped { "stop" } else { "length" };
             let result = json!({"id":job_id,"object":"chat.completion","created":created,"model":job_worker.alias,
@@ -545,6 +545,29 @@ pub(crate) async fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let cuda_device = env_cuda_device()?;
     let kv_cache_quant = env_kv_cache_quant();
+    run_with_options(
+        path,
+        alias,
+        port,
+        context,
+        threads,
+        cuda_mib,
+        cuda_device,
+        kv_cache_quant,
+    )
+    .await
+}
+
+pub(crate) async fn run_with_kv_quant(
+    path: PathBuf,
+    alias: String,
+    port: u16,
+    context: usize,
+    threads: usize,
+    cuda_mib: Option<u64>,
+    kv_cache_quant: String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cuda_device = env_cuda_device()?;
     run_with_options(
         path,
         alias,

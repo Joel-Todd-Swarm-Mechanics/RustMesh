@@ -316,14 +316,37 @@ fn macos_verify_candidate_requirement(candidate: &std::path::Path, requirement: 
 #[cfg(target_os = "macos")]
 fn macos_codesign_verify_strict(path: &std::path::Path) -> bool {
     use std::process::{Command, Stdio};
-    Command::new("codesign")
+    let ok = Command::new("codesign")
         .args(["--verify", "--strict"])
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success());
+    if !ok {
+        return false;
+    }
+    // Reject non-Mach-O / corrupt-header blobs that macOS `codesign` signs as `Format=generic` via xattrs.
+    let Ok(out) = Command::new("codesign")
+        .args(["--display", "--verbose=2"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    combined
+        .lines()
+        .any(|line| line.trim_start().starts_with("Format=Mach-O"))
 }
 
 #[cfg(target_os = "macos")]
@@ -443,6 +466,10 @@ pub(crate) fn acknowledge_native_frame() {
 }
 
 impl PendingUpdate {
+    #[cfg(test)]
+    pub(crate) fn expected_hash_hex(&self) -> String {
+        self.expected.to_hex().to_string()
+    }
     fn matches(&self, path:&std::path::Path)->bool {
         std::fs::symlink_metadata(path).is_ok_and(|m|m.is_file() && m.len() <= MAX_STAGED_STUDIO_BYTES)
             && std::fs::read(path).is_ok_and(|bytes|blake3::hash(&bytes)==self.expected)

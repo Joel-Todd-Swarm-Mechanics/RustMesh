@@ -130,7 +130,7 @@ pub(super) fn q3_scale(sc: &[u8], s: usize) -> f32 {
 fn visit(kind: Kind, row: &[u8], mut put: impl FnMut(usize, f32)) {
     match kind {
         Kind::F32 => {
-            for (i, b) in row.chunks_exact(4).enumerate() {
+            for (i, b) in row.as_chunks::<4>().0.iter().enumerate() {
                 put(i, f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
             }
         }
@@ -140,7 +140,7 @@ fn visit(kind: Kind, row: &[u8], mut put: impl FnMut(usize, f32)) {
             }
         }
         Kind::Q8 => {
-            for (bi, b) in row.chunks_exact(34).enumerate() {
+            for (bi, b) in row.as_chunks::<34>().0.iter().enumerate() {
                 let d = half(b, 0);
                 for i in 0..32 {
                     put(bi * 32 + i, d * (b[2 + i] as i8) as f32);
@@ -148,7 +148,7 @@ fn visit(kind: Kind, row: &[u8], mut put: impl FnMut(usize, f32)) {
             }
         }
         Kind::Q2K => {
-            for (bi, b) in row.chunks_exact(84).enumerate() {
+            for (bi, b) in row.as_chunks::<84>().0.iter().enumerate() {
                 let d = half(b, 80);
                 let dm = half(b, 82);
                 for (s, &scale) in b[..16].iter().enumerate() {
@@ -163,7 +163,7 @@ fn visit(kind: Kind, row: &[u8], mut put: impl FnMut(usize, f32)) {
             }
         }
         Kind::Q3K => {
-            for (bi, b) in row.chunks_exact(110).enumerate() {
+            for (bi, b) in row.as_chunks::<110>().0.iter().enumerate() {
                 let d = half(b, 108);
                 for s in 0..16 {
                     let ds = d * q3_scale(&b[96..108], s);
@@ -181,7 +181,7 @@ fn visit(kind: Kind, row: &[u8], mut put: impl FnMut(usize, f32)) {
             }
         }
         Kind::Q4K => {
-            for (bi, b) in row.chunks_exact(144).enumerate() {
+            for (bi, b) in row.as_chunks::<144>().0.iter().enumerate() {
                 let d = half(b, 0);
                 let dm = half(b, 2);
                 for s in 0..8 {
@@ -195,7 +195,7 @@ fn visit(kind: Kind, row: &[u8], mut put: impl FnMut(usize, f32)) {
             }
         }
         Kind::Q5K => {
-            for (bi, b) in row.chunks_exact(176).enumerate() {
+            for (bi, b) in row.as_chunks::<176>().0.iter().enumerate() {
                 let d = half(b, 0);
                 let dm = half(b, 2);
                 for s in 0..8 {
@@ -210,7 +210,7 @@ fn visit(kind: Kind, row: &[u8], mut put: impl FnMut(usize, f32)) {
             }
         }
         Kind::Q6K => {
-            for (bi, b) in row.chunks_exact(210).enumerate() {
+            for (bi, b) in row.as_chunks::<210>().0.iter().enumerate() {
                 let d = half(b, 208);
                 for h in 0..2 {
                     for g in 0..4 {
@@ -308,7 +308,7 @@ mod x86 {
                 return total;
             }
             Kind::Q8 => {
-                for (bi, b) in row.chunks_exact(34).enumerate() {
+                for (bi, b) in row.as_chunks::<34>().0.iter().enumerate() {
                     let d = _mm256_set1_ps(half(b, 0));
                     for j in (0..32).step_by(8) {
                         let q = _mm_loadl_epi64(b.as_ptr().add(2 + j).cast());
@@ -318,7 +318,7 @@ mod x86 {
                 }
             }
             Kind::Q2K => {
-                for (bi, b) in row.chunks_exact(84).enumerate() {
+                for (bi, b) in row.as_chunks::<84>().0.iter().enumerate() {
                     let block_scale = half(b, 80);
                     let block_min = half(b, 82);
                     for (s, &scale) in b[..16].iter().enumerate() {
@@ -344,7 +344,7 @@ mod x86 {
                 }
             }
             Kind::Q3K => {
-                for (bi, b) in row.chunks_exact(110).enumerate() {
+                for (bi, b) in row.as_chunks::<110>().0.iter().enumerate() {
                     let block_scale = half(b, 108);
                     for s in 0..16 {
                         let d = _mm256_set1_ps(block_scale * q3_scale(&b[96..108], s));
@@ -378,7 +378,7 @@ mod x86 {
                 }
             }
             Kind::Q4K => {
-                for (bi, b) in row.chunks_exact(144).enumerate() {
+                for (bi, b) in row.as_chunks::<144>().0.iter().enumerate() {
                     let block_scale = half(b, 0);
                     let block_min = half(b, 2);
                     for s in 0..8 {
@@ -403,7 +403,7 @@ mod x86 {
                 }
             }
             Kind::Q5K => {
-                for (bi, b) in row.chunks_exact(176).enumerate() {
+                for (bi, b) in row.as_chunks::<176>().0.iter().enumerate() {
                     let block_scale = half(b, 0);
                     let block_min = half(b, 2);
                     for s in 0..8 {
@@ -439,7 +439,7 @@ mod x86 {
                 }
             }
             Kind::Q6K => {
-                for (bi, b) in row.chunks_exact(210).enumerate() {
+                for (bi, b) in row.as_chunks::<210>().0.iter().enumerate() {
                     let block_scale = half(b, 208);
                     for h in 0..2 {
                         for g in 0..4 {

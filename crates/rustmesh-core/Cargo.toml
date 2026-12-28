@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "RustMesh Frontier Central Inference Core: RadixAttention KV Tree, DistServe Disaggregated P/D, Sarathi Stall-Free Chunked Prefill, Adaptive Leviathan Speculative Controller, RouteLLM Thompson Cascade Router, QuixiCore Conformance Gate & Multi-Project GPU Lease Arbiter"
 
 [dependencies]
@@ -20,3 +19,6 @@ uuid = { version = "1.16.0", features = ["serde", "v4"] }
 
 [target.'cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")))'.dependencies]
 libloading = "0.8.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

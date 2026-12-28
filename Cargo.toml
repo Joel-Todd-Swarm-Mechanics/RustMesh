@@ -11,12 +11,11 @@ members = [
 ]
 
 [workspace.package]
-version = "2.4.2"
+version = "2.6.0"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
-homepage = "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
 
 [profile.release]
 opt-level = 3

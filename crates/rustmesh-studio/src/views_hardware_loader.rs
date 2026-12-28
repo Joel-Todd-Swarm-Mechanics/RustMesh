@@ -1528,6 +1528,7 @@ impl RustMeshStudioApp {
                         ui.add_space(8.0);
                         if !whole_remote && !cpu_only && matches!(self.load_target_scope, LoadTargetScope::LocalHubOnly) {
                             self.render_elastic_moe_card(ui, snap);
+                            self.render_horizon_kv_card(ui, snap);
                         }
                     });
             }

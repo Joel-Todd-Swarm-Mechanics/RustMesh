@@ -25,11 +25,13 @@ use sha2::{Digest, Sha256};
 mod archive_safety;
 mod atomic_upgrade;
 mod gguf_and_compat;
+mod mlx_and_mistral;
 mod release_and_smoke;
 
 pub use archive_safety::*;
 pub use atomic_upgrade::*;
 pub use gguf_and_compat::*;
+pub use mlx_and_mistral::*;
 pub use release_and_smoke::*;
 
 #[cfg(test)]

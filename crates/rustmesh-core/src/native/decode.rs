@@ -4,9 +4,13 @@ use rayon::prelude::*;
 
 pub(super) const BATCH: usize = 32;
 const Q8_BLOCK: usize = 32;
+const HORIZON_BOX_BLOCK: usize = 16;
+const HORIZON_HOT_RING: usize = 512;
+const HORIZON_TOP_BOXES: usize = 24;
 
-/// Request-local KV tensor storage supporting exact `F32` (default) or
-/// block-quantized `Q8_0` (symmetric 32-element blocks, ~3.5x less RAM & bandwidth).
+/// Request-local KV tensor storage supporting exact `F32` (default),
+/// block-quantized `Q8_0` (~3.5x less RAM), or `HorizonL4` (`Q8_0` + per-16-token
+/// IEEE-754-sound `DC-Box` bounding envelopes for `O(1)` sparse cold-context retrieval).
 pub(super) enum KvBuffer {
     F32 {
         data: Vec<f32>,
@@ -17,6 +21,18 @@ pub(super) enum KvBuffer {
         scales: Vec<f32>,
         stride: usize,
         blocks_per_row: usize,
+    },
+    HorizonL4 {
+        quants: Vec<i8>,
+        scales: Vec<f32>,
+        stride: usize,
+        blocks_per_row: usize,
+        box_min: Vec<f32>,
+        box_max: Vec<f32>,
+    },
+    TurboQuant4 {
+        rows: Vec<Option<crate::horizon_kv::TurboQuantVector>>,
+        stride: usize,
     },
 }
 
@@ -31,7 +47,7 @@ impl KvBuffer {
                 data.resize(n, 0.0);
                 Ok(Self::F32 { data, stride })
             }
-            KvCacheQuant::Q8_0 => {
+            KvCacheQuant::Q8_0 | KvCacheQuant::HorizonL4 => {
                 let blocks_per_row = stride.div_ceil(Q8_BLOCK);
                 let q_len = rows.checked_mul(stride).ok_or("KV length overflow")?;
                 let s_len = rows
@@ -47,11 +63,35 @@ impl KvBuffer {
                     .try_reserve_exact(s_len)
                     .map_err(|_| "Insufficient memory for quantized attention scales")?;
                 scales.resize(s_len, 0.0);
-                Ok(Self::Q8 {
-                    quants,
-                    scales,
+                if quant == KvCacheQuant::HorizonL4 {
+                    let n_boxes = rows.div_ceil(HORIZON_BOX_BLOCK);
+                    let b_len = n_boxes.checked_mul(stride).ok_or("HorizonKV box overflow")?;
+                    Ok(Self::HorizonL4 {
+                        quants,
+                        scales,
+                        stride,
+                        blocks_per_row,
+                        box_min: vec![f32::INFINITY; b_len],
+                        box_max: vec![f32::NEG_INFINITY; b_len],
+                    })
+                } else {
+                    Ok(Self::Q8 {
+                        quants,
+                        scales,
+                        stride,
+                        blocks_per_row,
+                    })
+                }
+            }
+            KvCacheQuant::TurboQuant4 => {
+                let mut vec_rows = Vec::new();
+                vec_rows
+                    .try_reserve_exact(rows)
+                    .map_err(|_| "Insufficient memory for TurboQuant4 KV rows")?;
+                vec_rows.resize(rows, None);
+                Ok(Self::TurboQuant4 {
+                    rows: vec_rows,
                     stride,
-                    blocks_per_row,
                 })
             }
         }
@@ -69,6 +109,18 @@ impl KvBuffer {
                 stride,
                 blocks_per_row: stride.div_ceil(Q8_BLOCK),
             },
+            KvCacheQuant::HorizonL4 => Self::HorizonL4 {
+                quants: Vec::new(),
+                scales: Vec::new(),
+                stride,
+                blocks_per_row: stride.div_ceil(Q8_BLOCK),
+                box_min: Vec::new(),
+                box_max: Vec::new(),
+            },
+            KvCacheQuant::TurboQuant4 => Self::TurboQuant4 {
+                rows: Vec::new(),
+                stride,
+            },
         }
     }
 
@@ -83,6 +135,28 @@ impl KvBuffer {
             } => {
                 quants.resize(rows * *stride, 0);
                 scales.resize(rows * *blocks_per_row, 0.0);
+            }
+            Self::HorizonL4 {
+                quants,
+                scales,
+                stride,
+                blocks_per_row,
+                box_min,
+                box_max,
+            } => {
+                quants.resize(rows * *stride, 0);
+                scales.resize(rows * *blocks_per_row, 0.0);
+                let n_boxes = rows.div_ceil(HORIZON_BOX_BLOCK);
+                let target = n_boxes * *stride;
+                if box_min.len() < target {
+                    box_min.resize(target, f32::INFINITY);
+                    box_max.resize(target, f32::NEG_INFINITY);
+                }
+            }
+            Self::TurboQuant4 {
+                rows: vec_rows, ..
+            } => {
+                vec_rows.resize(rows, None);
             }
         }
     }
@@ -114,7 +188,132 @@ impl KvBuffer {
                     }
                 }
             }
+            Self::HorizonL4 {
+                quants,
+                scales,
+                stride,
+                blocks_per_row,
+                box_min,
+                box_max,
+            } => {
+                debug_assert_eq!(src.len(), *stride);
+                let q_base = row * *stride;
+                let s_base = row * *blocks_per_row;
+                let box_idx = row / HORIZON_BOX_BLOCK;
+                let b_base = box_idx * *stride;
+                for (b, chunk) in src.chunks(Q8_BLOCK).enumerate() {
+                    let amax = chunk.iter().fold(0.0f32, |m, &v| m.max(v.abs()));
+                    let scale = amax / 127.0;
+                    let inv = if amax > 0.0 { 127.0 / amax } else { 0.0 };
+                    scales[s_base + b] = scale;
+                    let dst = &mut quants[q_base + b * Q8_BLOCK..q_base + b * Q8_BLOCK + chunk.len()];
+                    for (j, (slot, &v)) in dst.iter_mut().zip(chunk).enumerate() {
+                        let qi = (v * inv).round().clamp(-127.0, 127.0) as i8;
+                        *slot = qi;
+                        let deq = f32::from(qi) * scale;
+                        let col = b * Q8_BLOCK + j;
+                        let bi = b_base + col;
+                        if bi < box_min.len() {
+                            if deq < box_min[bi] {
+                                box_min[bi] = deq;
+                            }
+                            if deq > box_max[bi] {
+                                box_max[bi] = deq;
+                            }
+                        }
+                    }
+                }
+            }
+            Self::TurboQuant4 { rows, stride } => {
+                debug_assert_eq!(src.len(), *stride);
+                if row < rows.len() {
+                    rows[row] = Some(crate::horizon_kv::TurboQuantVector::quantize(
+                        src,
+                        crate::horizon_kv::TurboQuantPrecision::Turbo4Qjl,
+                    ));
+                }
+            }
         }
+    }
+
+    pub(super) fn select_horizon_positions(
+        &self,
+        row_base: usize,
+        history: usize,
+        offset: usize,
+        query: &[f32],
+    ) -> Option<Vec<usize>> {
+        let Self::HorizonL4 {
+            stride,
+            box_min,
+            box_max,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if history <= HORIZON_HOT_RING + HORIZON_BOX_BLOCK * 4 {
+            return None;
+        }
+        let cold_end = history - HORIZON_HOT_RING;
+        let first_box = row_base / HORIZON_BOX_BLOCK;
+        let last_box = (row_base + cold_end) / HORIZON_BOX_BLOCK;
+        let n_cold_boxes = last_box.saturating_sub(first_box);
+        if n_cold_boxes <= HORIZON_TOP_BOXES {
+            return None;
+        }
+        let d = query.len();
+        let (q_pos, q_neg, q_norm) = crate::horizon_kv::split_decode_query(query);
+        let margin = crate::horizon_kv::higham_f32_margin_coeff(d) * q_norm;
+
+        let mut scored: Vec<(usize, f32, f32)> = Vec::with_capacity(n_cold_boxes);
+        for b in first_box..last_box {
+            let base = b * *stride + offset;
+            if base + d > box_min.len() {
+                break;
+            }
+            let lo = &box_min[base..base + d];
+            let hi = &box_max[base..base + d];
+            let mut ub = 0.0f32;
+            let mut mid = 0.0f32;
+            let mut env_sq = 0.0f32;
+            for j in 0..d {
+                ub += q_pos[j] * hi[j] + q_neg[j] * lo[j];
+                mid += query[j] * (lo[j] + hi[j]);
+                let m = lo[j].abs().max(hi[j].abs());
+                env_sq += m * m;
+            }
+            scored.push((b, ub + margin * env_sq.sqrt(), 0.5 * mid));
+        }
+        let mut by_ub = scored.clone();
+        by_ub.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+        scored.sort_unstable_by(|a, b| b.2.total_cmp(&a.2));
+
+        let mut chosen_boxes = std::collections::BTreeSet::new();
+        let half = HORIZON_TOP_BOXES / 2;
+        for item in by_ub.iter().take(half) {
+            chosen_boxes.insert(item.0);
+        }
+        for item in &scored {
+            if chosen_boxes.len() >= HORIZON_TOP_BOXES {
+                break;
+            }
+            chosen_boxes.insert(item.0);
+        }
+        let mut positions = Vec::with_capacity(HORIZON_TOP_BOXES * HORIZON_BOX_BLOCK + HORIZON_HOT_RING);
+        for b in chosen_boxes {
+            let t_start = (b * HORIZON_BOX_BLOCK).saturating_sub(row_base);
+            let t_end = ((b + 1) * HORIZON_BOX_BLOCK)
+                .saturating_sub(row_base)
+                .min(cold_end);
+            for t in t_start..t_end {
+                positions.push(t);
+            }
+        }
+        for t in cold_end..history {
+            positions.push(t);
+        }
+        Some(positions)
     }
 
     #[inline]
@@ -129,6 +328,13 @@ impl KvBuffer {
                 scales,
                 stride,
                 blocks_per_row,
+            }
+            | Self::HorizonL4 {
+                quants,
+                scales,
+                stride,
+                blocks_per_row,
+                ..
             } => {
                 let q_base = row * *stride + offset;
                 let s_base = row * *blocks_per_row;
@@ -151,6 +357,24 @@ impl KvBuffer {
                     total
                 }
             }
+            Self::TurboQuant4 { rows, .. } => {
+                let Some(Some(tq)) = rows.get(row) else {
+                    return 0.0;
+                };
+                if offset == 0 && query.len() == tq.original_dim {
+                    let pq = crate::horizon_kv::TurboQuantPreparedQuery::from_query(query);
+                    tq.dot_prepared_query(&pq)
+                } else {
+                    let mut recon = Vec::with_capacity(tq.original_dim);
+                    tq.dequantize(&mut recon);
+                    let end = (offset + query.len()).min(recon.len());
+                    if offset < end {
+                        inner(&query[..end - offset], &recon[offset..end])
+                    } else {
+                        0.0
+                    }
+                }
+            }
         }
     }
 
@@ -169,6 +393,13 @@ impl KvBuffer {
                 scales,
                 stride,
                 blocks_per_row,
+            }
+            | Self::HorizonL4 {
+                quants,
+                scales,
+                stride,
+                blocks_per_row,
+                ..
             } => {
                 let q_base = row * *stride + offset;
                 let s_base = row * *blocks_per_row;
@@ -189,6 +420,19 @@ impl KvBuffer {
                     }
                 }
             }
+            Self::TurboQuant4 { rows, .. } => {
+                let Some(Some(tq)) = rows.get(row) else {
+                    return;
+                };
+                let mut recon = Vec::with_capacity(tq.original_dim);
+                tq.dequantize(&mut recon);
+                let end = (offset + out.len()).min(recon.len());
+                if offset < end {
+                    for (dst, &v) in out[..end - offset].iter_mut().zip(&recon[offset..end]) {
+                        *dst += weight * v;
+                    }
+                }
+            }
         }
     }
 
@@ -199,6 +443,20 @@ impl KvBuffer {
             Self::Q8 { quants, scales, .. } => {
                 quants.len() + scales.len() * std::mem::size_of::<f32>()
             }
+            Self::HorizonL4 {
+                quants,
+                scales,
+                box_min,
+                box_max,
+                ..
+            } => {
+                quants.len()
+                    + (scales.len() + box_min.len() + box_max.len()) * std::mem::size_of::<f32>()
+            }
+            Self::TurboQuant4 { rows, .. } => rows
+                .iter()
+                .filter_map(|r| r.as_ref().map(|v| v.packed_bytes()))
+                .sum(),
         }
     }
 }
@@ -206,7 +464,7 @@ impl KvBuffer {
 #[inline]
 fn dot_i8_f32(q: &[i8], x: &[f32]) -> f32 {
     let mut sum = [0.0f32; 8];
-    for (qc, xc) in q.chunks_exact(8).zip(x.chunks_exact(8)) {
+    for (qc, xc) in q.as_chunks::<8>().0.iter().zip(x.as_chunks::<8>().0.iter()) {
         for j in 0..8 {
             sum[j] += f32::from(qc[j]) * xc[j];
         }
@@ -232,7 +490,7 @@ pub(super) struct Session {
 #[inline]
 pub(super) fn inner(a: &[f32], b: &[f32]) -> f32 {
     let mut sum = [0.; 8];
-    for (x, y) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+    for (x, y) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0.iter()) {
         for j in 0..8 {
             sum[j] += x[j] * y[j]
         }
@@ -255,7 +513,7 @@ pub(super) fn normalize(x: &[f32], w: &[f32], eps: f32, y: &mut [f32]) {
 }
 fn rotate(x: &mut [f32], width: usize, cos_sin: &[(f32, f32)]) {
     for head in x.chunks_exact_mut(width) {
-        for (pair, &(sin, cos)) in head.chunks_exact_mut(2).zip(cos_sin) {
+        for (pair, &(sin, cos)) in head.as_chunks_mut::<2>().0.iter_mut().zip(cos_sin) {
             let a = pair[0];
             let b = pair[1];
             pair[0] = a * cos - b * sin;
@@ -370,19 +628,38 @@ impl Session {
                     let query = &q[head * s.width..(head + 1) * s.width];
                     logits.clear();
                     let mut peak = f32::NEG_INFINITY;
-                    for t in 0..history {
-                        let z = keys_ref.dot_head(layer_row_base + t, offset, query) * scale;
-                        peak = peak.max(z);
-                        logits.push(z);
-                    }
-                    let mut total = 0.;
-                    for l in logits.iter_mut() {
-                        *l = (*l - peak).exp();
-                        total += *l;
-                    }
-                    out.fill(0.);
-                    for (t, &weight) in logits.iter().enumerate() {
-                        values_ref.axpy_head(layer_row_base + t, offset, weight / total, out);
+                    if let Some(active_rows) =
+                        keys_ref.select_horizon_positions(layer_row_base, history, offset, query)
+                    {
+                        for &t in &active_rows {
+                            let z = keys_ref.dot_head(layer_row_base + t, offset, query) * scale;
+                            peak = peak.max(z);
+                            logits.push(z);
+                        }
+                        let mut total = 0.;
+                        for l in logits.iter_mut() {
+                            *l = (*l - peak).exp();
+                            total += *l;
+                        }
+                        out.fill(0.);
+                        for (&t, &weight) in active_rows.iter().zip(logits.iter()) {
+                            values_ref.axpy_head(layer_row_base + t, offset, weight / total, out);
+                        }
+                    } else {
+                        for t in 0..history {
+                            let z = keys_ref.dot_head(layer_row_base + t, offset, query) * scale;
+                            peak = peak.max(z);
+                            logits.push(z);
+                        }
+                        let mut total = 0.;
+                        for l in logits.iter_mut() {
+                            *l = (*l - peak).exp();
+                            total += *l;
+                        }
+                        out.fill(0.);
+                        for (t, &weight) in logits.iter().enumerate() {
+                            values_ref.axpy_head(layer_row_base + t, offset, weight / total, out);
+                        }
                     }
                 },
             );
@@ -485,5 +762,36 @@ mod tests {
                 assert!((a - b).abs() < 0.02, "value drift f32={a} q8={b}");
             }
         }
+    }
+
+    #[test]
+    fn horizon_l4_kv_buffer_recalls_planted_cold_needle_while_pruning_irrelevant_blocks() {
+        let rows = 1_536;
+        let width = 128;
+        let needle_row = 37;
+        let mut hkv_k = KvBuffer::new(KvCacheQuant::HorizonL4, rows, width).unwrap();
+        let needle: Vec<f32> = (0..width).map(|i| ((i as f32) * 0.23).cos() * 4.5).collect();
+        for r in 0..rows {
+            if r == needle_row {
+                hkv_k.write_row(r, &needle);
+            } else {
+                let bg: Vec<f32> = (0..width)
+                    .map(|i| ((r * 31 + i * 17) as f32 * 0.05).sin() * 0.25)
+                    .collect();
+                hkv_k.write_row(r, &bg);
+            }
+        }
+        let selected = hkv_k
+            .select_horizon_positions(0, rows, 0, &needle)
+            .expect("HorizonL4 must activate sparse selection above hot ring");
+        assert!(
+            selected.contains(&needle_row),
+            "Planted cold needle at row {needle_row} must be recalled by DC-Box pruning"
+        );
+        assert!(
+            selected.len() < rows,
+            "Expected sparse pruning (< {rows} rows), got {}",
+            selected.len()
+        );
     }
 }

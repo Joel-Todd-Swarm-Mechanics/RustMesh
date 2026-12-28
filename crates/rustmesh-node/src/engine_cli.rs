@@ -217,6 +217,37 @@ pub(crate) fn run_engine_cli(args: &[String]) -> Result<(), Box<dyn std::error::
             }
         }
         "check" => {
+            if backend.eq_ignore_ascii_case("mlx") {
+                let readiness = rustmesh_core::probe_mlx_jaccl_readiness(&target_dir);
+                let out = json!({ "ok": true, "engine": "mlx", "readiness": readiness });
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                } else {
+                    println!("=== RustMesh Apple Silicon MLX / JACCL Check ===");
+                    println!("Status : {}", readiness.rationale);
+                    println!("RDMA   : {:?}", readiness.rdma_interfaces);
+                }
+                return Ok(());
+            }
+            if backend.eq_ignore_ascii_case("mistralrs") || backend.eq_ignore_ascii_case("mistral.rs") {
+                let releases = rustmesh_core::fetch_mistralrs_releases_json()?;
+                let hw_bk = detect_local_engine_backend();
+                let plan = rustmesh_core::select_mistralrs_release_assets(
+                    &releases,
+                    parse_flag_str(args, "--version").as_deref(),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                    &hw_bk,
+                )?;
+                let out = json!({ "ok": true, "engine": "mistralrs", "latest_tag": plan.tag_name, "plan": plan });
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                } else {
+                    println!("=== RustMesh mistral.rs Engine Check ===");
+                    println!("Latest : {} ({})", plan.tag_name, plan.assets[0].name);
+                }
+                return Ok(());
+            }
             let releases = rustmesh_core::fetch_llama_cpp_releases_json()?;
             let plan = rustmesh_core::select_llama_cpp_release_assets(
                 &releases,
@@ -260,12 +291,48 @@ pub(crate) fn run_engine_cli(args: &[String]) -> Result<(), Box<dyn std::error::
             }
         }
         "upgrade" => {
+            let dry_run = args.iter().any(|a| a == "--dry-run");
+            if backend.eq_ignore_ascii_case("mlx") {
+                let venv_dir = target_dir.join("mlx-venv");
+                let rep = rustmesh_core::bootstrap_mlx_isolated_venv(&venv_dir, dry_run)?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                } else {
+                    println!("=== RustMesh Apple Silicon MLX Bootstrap ===");
+                    println!("Mode   : {}", rep.mode);
+                    println!("Target : {}", rep.target_dir);
+                    println!("Result : {}", rep.message);
+                }
+                return Ok(());
+            }
+            if backend.eq_ignore_ascii_case("mistralrs") || backend.eq_ignore_ascii_case("mistral.rs") {
+                let opts = rustmesh_core::EngineUpgradeOptions {
+                    target_dir,
+                    requested_tag: parse_flag_str(args, "--version"),
+                    backend: detect_local_engine_backend(),
+                    include_cudart: false,
+                    dry_run,
+                    stage_only: args.iter().any(|a| a == "--stage-only"),
+                    os_family: std::env::consts::OS.to_string(),
+                    arch: std::env::consts::ARCH.to_string(),
+                };
+                let rep = rustmesh_core::execute_atomic_mistralrs_upgrade(&opts)?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                } else {
+                    println!("=== RustMesh mistral.rs Engine Upgrade ===");
+                    println!("Mode   : {}", rep.mode);
+                    println!("Target : {} -> {}", rep.target_tag, rep.target_dir);
+                    println!("Result : {}", rep.message);
+                }
+                return Ok(());
+            }
             let opts = rustmesh_core::EngineUpgradeOptions {
                 target_dir,
                 requested_tag: parse_flag_str(args, "--version"),
                 backend,
                 include_cudart: args.iter().any(|a| a == "--include-cudart"),
-                dry_run: args.iter().any(|a| a == "--dry-run"),
+                dry_run,
                 stage_only: args.iter().any(|a| a == "--stage-only"),
                 os_family: std::env::consts::OS.to_string(),
                 arch: std::env::consts::ARCH.to_string(),

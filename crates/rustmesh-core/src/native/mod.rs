@@ -36,6 +36,8 @@ pub enum KvCacheQuant {
     #[default]
     F32,
     Q8_0,
+    HorizonL4,
+    TurboQuant4,
 }
 
 impl KvCacheQuant {
@@ -43,8 +45,10 @@ impl KvCacheQuant {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" | "auto" | "f32" => Ok(Self::F32),
             "q8_0" | "q8" => Ok(Self::Q8_0),
+            "horizon_l4" | "hkv" | "horizon" => Ok(Self::HorizonL4),
+            "turboquant4" | "turboquant" | "tq4" => Ok(Self::TurboQuant4),
             other => Err(format!(
-                "Unsupported native kv_cache_quant '{other}' (expected f32 or q8_0)"
+                "Unsupported native kv_cache_quant '{other}' (expected f32, q8_0, horizon_l4, or turboquant4)"
             )),
         }
     }
@@ -53,6 +57,8 @@ impl KvCacheQuant {
         match self {
             Self::F32 => "f32",
             Self::Q8_0 => "q8_0",
+            Self::HorizonL4 => "horizon_l4",
+            Self::TurboQuant4 => "turboquant4",
         }
     }
 }
@@ -311,6 +317,8 @@ mod tests {
         assert_eq!(KvCacheQuant::parse("auto").unwrap(), KvCacheQuant::F32);
         assert_eq!(KvCacheQuant::parse("q8_0").unwrap(), KvCacheQuant::Q8_0);
         assert_eq!(KvCacheQuant::parse("Q8_0").unwrap(), KvCacheQuant::Q8_0);
+        assert_eq!(KvCacheQuant::parse("horizon_l4").unwrap(), KvCacheQuant::HorizonL4);
+        assert_eq!(KvCacheQuant::parse("hkv").unwrap(), KvCacheQuant::HorizonL4);
         assert!(KvCacheQuant::parse("q4_0").is_err());
     }
 

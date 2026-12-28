@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Shared zero-duplication hardware telemetry, AMD ROCm/RDNA4/Strix Halo probing, NVIDIA NVML + RTX 5000/3070-Mobile tuning, and OS child-process Job Guards"
 
 [dependencies]

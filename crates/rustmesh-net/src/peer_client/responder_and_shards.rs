@@ -618,12 +618,40 @@ impl MeshQuicPeerClient {
                                 }
                             }
                         }
+                        MeshStreamHeader::OpenCompressedRpcTunnel {
+                            target_local_port,
+                            codec,
+                        } if allowed_rpc_port == Some(target_local_port) => {
+                            match rpc_tunnel_usage_lock(target_local_port).try_read_owned() {
+                                Ok(_active_rpc_tunnel) => {
+                                    bridge_compressed_local_tcp_tunnel(
+                                        target_local_port,
+                                        codec,
+                                        &mut q_send,
+                                        &mut q_recv,
+                                    )
+                                    .await;
+                                }
+                                Err(_) => {
+                                    let _ = write_frame(
+                                        &mut q_send,
+                                        &MeshStreamReply::TunnelReady {
+                                            ok: false,
+                                            error: Some("peer_gpu_reserved_for_idle_model".to_string()),
+                                        },
+                                    )
+                                    .await;
+                                    let _ = q_send.finish();
+                                }
+                            }
+                        }
                         MeshStreamHeader::OpenOpenAiTunnel { target_local_port }
                             if current_oai_port == Some(target_local_port) =>
                         {
                             bridge_local_tcp_tunnel(target_local_port, &mut q_send, &mut q_recv, true).await;
                         }
                         MeshStreamHeader::OpenRpcTunnel { .. }
+                        | MeshStreamHeader::OpenCompressedRpcTunnel { .. }
                         | MeshStreamHeader::OpenOpenAiTunnel { .. } => {
                             let _ = write_frame(
                                 &mut q_send,
@@ -728,6 +756,103 @@ async fn bridge_local_tcp_tunnel(
                         } else {
                             stop_recv = true;
                         }
+                    }
+                }
+            }
+            if reset_send {
+                let _ = q_send.reset(0u32.into());
+            }
+            if stop_recv {
+                let _ = q_recv.stop(0u32.into());
+            }
+        }
+        Ok(Err(e)) => {
+            let _ = write_frame(
+                q_send,
+                &MeshStreamReply::TunnelReady {
+                    ok: false,
+                    error: Some(format!("local_connect_failed:{e}")),
+                },
+            )
+            .await;
+            let _ = q_send.finish();
+        }
+        Err(_) => {
+            let _ = write_frame(
+                q_send,
+                &MeshStreamReply::TunnelReady {
+                    ok: false,
+                    error: Some("local_connect_timeout".to_string()),
+                },
+            )
+            .await;
+            let _ = q_send.finish();
+        }
+    }
+}
+
+async fn bridge_compressed_local_tcp_tunnel(
+    target_local_port: u16,
+    codec: crate::compressed_rpc::RpcWireCodec,
+    q_send: &mut quinn::SendStream,
+    q_recv: &mut quinn::RecvStream,
+) {
+    match tokio::time::timeout(
+        Duration::from_secs(8),
+        TcpStream::connect(("127.0.0.1", target_local_port)),
+    )
+    .await
+    {
+        Ok(Ok(mut local_tcp)) => {
+            crate::tune_loopback_tcp_stream(&local_tcp);
+            if write_frame(
+                q_send,
+                &MeshStreamReply::TunnelReady {
+                    ok: true,
+                    error: None,
+                },
+            )
+            .await
+            .is_err()
+            {
+                return;
+            }
+            let last_activity_ms = Arc::new(AtomicU64::new(now_activity_ms()));
+            let mut reset_send = false;
+            let mut stop_recv = false;
+            {
+                let (mut tcp_r, mut tcp_w) = local_tcp.split();
+                let a = async {
+                    crate::compressed_rpc::relay_decompress_from_quic(
+                        q_recv,
+                        &mut tcp_w,
+                        Arc::clone(&last_activity_ms),
+                        None,
+                        None,
+                    )
+                    .await;
+                    let _ = tcp_w.shutdown().await;
+                };
+                let b = async {
+                    crate::compressed_rpc::relay_compress_to_quic(
+                        &mut tcp_r,
+                        q_send,
+                        codec,
+                        Arc::clone(&last_activity_ms),
+                        None,
+                        None,
+                    )
+                    .await;
+                    let _ = q_send.finish();
+                };
+                tokio::pin!(a);
+                tokio::pin!(b);
+                tokio::select! {
+                    _ = &mut a => {
+                        reset_send = true;
+                    }
+                    _ = &mut b => {
+                        stop_recv = true;
                     }
                 }
             }

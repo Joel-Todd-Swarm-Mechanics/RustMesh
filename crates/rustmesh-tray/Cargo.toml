@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Ultra-lightweight pure-Rust cross-OS (Windows, Linux, macOS) tray companion & hidden process supervisor for RustMesh Mission Control & 1-click Yield Local GPU"
 
 [[bin]]

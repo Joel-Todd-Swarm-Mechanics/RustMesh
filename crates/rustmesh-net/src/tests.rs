@@ -1342,23 +1342,38 @@ async fn hub_loopback_tunnel_survives_peer_connection_replacement_without_changi
         assert_eq!(echoed.as_slice(), msg);
     }
 
-    // Transfer an actual file in both directions over the authenticated
-    // tunnel. No speed or loss value is injected into the measurement.
+    // Transfer real payload bytes in both directions over the authenticated compressed QUIC
+    // RPC tunnel: first verify lossless compression on Cargo.lock, then push >1.1 MiB of
+    // high-entropy BLAKE3-streamed bytes so wire throughput also crosses QuicMeter's 1 MiB floor.
     assert_eq!(hub.registry.list_peers()[0].quic_rates, Default::default());
     {
         let mut tcp = TcpStream::connect(&original_tunnel_addr).await.unwrap();
         let bytes = include_bytes!("../../../Cargo.lock").as_slice();
         let mut received = vec![0; bytes.len()];
-        for _ in 0..(1024 * 1024usize).div_ceil(bytes.len()) {
+        for _ in 0..3 {
             tcp.write_all(bytes).await.unwrap();
             tcp.read_exact(&mut received).await.unwrap();
             assert_eq!(received, bytes);
+        }
+        let mut high_entropy = vec![0u8; 64 * 1024];
+        blake3::Hasher::new()
+            .update(b"rustmesh-wire-rate-probe")
+            .finalize_xof()
+            .fill(&mut high_entropy);
+        let mut echoed_hi = vec![0u8; high_entropy.len()];
+        for _ in 0..20 {
+            tcp.write_all(&high_entropy).await.unwrap();
+            tcp.read_exact(&mut echoed_hi).await.unwrap();
+            assert_eq!(echoed_hi, high_entropy);
         }
     }
     tokio::time::sleep(Duration::from_millis(260)).await;
     client1.send_heartbeat(node_id, make_peer_node(node_id).usable_vram_mib, vec![], Some(echo_port))
         .await.unwrap();
     let measured = hub.registry.list_peers().pop().unwrap();
+    assert!(measured.rpc_compression.active, "compressed RPC tunnel should be active");
+    assert!(measured.rpc_compression.frames_compressed > 0, "Cargo.lock frames should compress");
+    assert!(measured.rpc_compression.frames_bypassed_raw > 0, "high-entropy frames should bypass raw");
     let sent = measured.quic_non_probe_packets.unwrap();
     assert!(sent > 0);
     assert_eq!(measured.packet_loss_ratio, Some(measured.quic_lost_packets as f64 / sent as f64));

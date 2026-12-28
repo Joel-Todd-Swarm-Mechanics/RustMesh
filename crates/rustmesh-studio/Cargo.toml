@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "RustMesh Studio: Native GPU-accelerated pure-Rust desktop application for the heterogeneous compute mesh, live topology, explicit agent deployment, and Autonomous Fleet Operator"
 
 [[bin]]

@@ -93,6 +93,7 @@ fn local_only_allows_home_lan_wifi_and_blocks_wan_or_tailscale() {
             quic_congestion_events: 0,
             quic_sent_bytes: 0,
             quic_recv_bytes: 0,
+            rpc_compression: Default::default(),
             active_requests: 0,
             connected_at_epoch_s: 0,
             last_heartbeat_epoch_s: 0,

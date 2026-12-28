@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "RustMesh Single-Binary Frictionless Compute Node Agent (Windows, Linux, macOS Apple Silicon + Thunderbolt 5 RDMA/JACCL + Encrypted QUIC RPC Tunnel)"
 
 [[bin]]

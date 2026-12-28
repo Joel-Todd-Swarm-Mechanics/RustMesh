@@ -257,9 +257,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let port: u16 = next()?.parse()?;
         let context = next()?.parse()?;
         let threads = next()?.parse()?;
-        let cuda_mib = match args.next() {
-            None => None,
-            Some(flag) if flag == "--cuda-mib" => {
+        let mut cuda_mib: Option<u64> = None;
+        let mut kv_quant_override: Option<String> = None;
+        while let Some(flag) = args.next() {
+            if flag == "--cuda-mib" {
                 let mib = args
                     .next()
                     .and_then(|value| value.into_string().ok())
@@ -270,16 +271,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     return Err("Invalid native CUDA budget or unsupported host".into());
                 }
-                Some(mib)
+                cuda_mib = Some(mib);
+            } else if flag == "--kv-quant" {
+                let raw = args
+                    .next()
+                    .and_then(|value| value.into_string().ok())
+                    .ok_or("Missing native KV quant value")?;
+                let parsed = rustmesh_core::native::KvCacheQuant::parse(&raw)?;
+                kv_quant_override = Some(parsed.as_str().to_string());
+            } else {
+                return Err("Unknown native worker option".into());
             }
-            Some(_) => return Err("Unknown native worker option".into()),
-        };
-        if args.next().is_some()
-            || port < 1024
+        }
+        if port < 1024
             || alias.is_empty()
             || alias.chars().any(char::is_control)
         {
             return Err("Invalid native worker arguments".into());
+        }
+        if let Some(kvq) = kv_quant_override {
+            return native_worker::run_with_kv_quant(model, alias, port, context, threads, cuda_mib, kvq).await;
         }
         return native_worker::run(model, alias, port, context, threads, cuda_mib).await;
     }
@@ -351,6 +362,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 shard_dir_candidates.push(PathBuf::from(t));
             }
         }
+    }
+    if let Some(app_root) = rt_dir.parent() {
+        shard_dir_candidates.push(app_root.join("models"));
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(root) = exe.parent().and_then(|p| p.parent()) {
@@ -845,6 +859,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = process_supervisor::resolve_magnitude_binary_path_cached();
                     let _ = rustmesh_hw::sample_local_pcie_link();
                     warm_local_host_mesh_capabilities();
+                    warm_horizon_kv_accelerator();
                 })
                 .await;
                 let _ = RealProcessSupervisor::discover_available_engines_async().await;

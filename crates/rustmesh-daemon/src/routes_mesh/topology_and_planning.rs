@@ -416,7 +416,7 @@ pub(crate) async fn moe_plan_handler(
     let avail_vram_gb = payload
         .get("available_vram_gb")
         .and_then(Value::as_f64)
-        .unwrap_or_else(|| (tel.total_vram_mib as f64) / 1_024.0);
+        .unwrap_or((tel.total_vram_mib as f64) / 1_024.0);
     let avail_ram_gb = match payload
         .get("available_system_ram_gb")
         .and_then(Value::as_f64)
@@ -1185,4 +1185,122 @@ pub(crate) async fn gpu_hacks_handler(State(st): State<DaemonState>) -> Json<Val
         "enrolled_peer_profiles": peer_profiles,
         "checked_at_utc": utc_now(),
     }))
+}
+
+/// `GET /v1/rustmesh/mesh/multipath`: Live Multi-NIC QUIC path discovery, weighted stream
+/// striping plan, and automatic failover status across active physical interfaces.
+pub(crate) async fn mesh_multipath_handler(State(st): State<DaemonState>) -> Json<Value> {
+    let peers = st.mesh_hub.registry.list_peers();
+    let total_comp_raw: u64 = peers.iter().map(|p| p.rpc_compression.raw_bytes).sum();
+    let total_comp_wire: u64 = peers.iter().map(|p| p.rpc_compression.wire_bytes).sum();
+    let total_comp_frames: u64 = peers.iter().map(|p| p.rpc_compression.frames_compressed).sum();
+    let total_bypass_frames: u64 = peers.iter().map(|p| p.rpc_compression.frames_bypassed_raw).sum();
+    let rpc_wire_compress_enabled =
+        std::env::var("RUSTMESH_RPC_WIRE_COMPRESS").as_deref() != Ok("0");
+    let plan = tokio::task::spawn_blocking(move || {
+        rustmesh_net::discover_live_multipath_plan(&[], 8)
+    })
+    .await
+    .ok();
+    let savings_pct = if total_comp_raw > 0 && total_comp_wire > 0 {
+        (((total_comp_raw.saturating_sub(total_comp_wire) as f64) / (total_comp_raw as f64))
+            * 100.0
+            * 10.0)
+            .round()
+            / 10.0
+    } else {
+        0.0
+    };
+    Json(json!({
+        "ok": plan.is_some(),
+        "multipath": plan,
+        "compressed_rpc_tunnel": {
+            "enabled": rpc_wire_compress_enabled,
+            "codec": "adaptive_byte_shuffle_zipnn_lz4",
+            "total_raw_bytes": total_comp_raw,
+            "total_wire_bytes": total_comp_wire,
+            "savings_pct": savings_pct,
+            "frames_compressed": total_comp_frames,
+            "frames_bypassed_raw": total_bypass_frames,
+        },
+        "checked_at_utc": utc_now(),
+    }))
+}
+
+/// `POST /v1/rustmesh/mesh/compressed-rpc/bench`: Executes a live pure-Rust CPU benchmark of the
+/// `ByteShuffle + ZipNN + LZ4 + EntropyBypass` QUIC RPC wire codec on real tensor buffers.
+pub(crate) async fn compressed_rpc_bench_handler(
+    Json(payload): Json<Value>,
+) -> Json<Value> {
+    let tensor_kib = payload
+        .get("tensor_kib")
+        .and_then(Value::as_u64)
+        .map(|v| (v as usize).clamp(64, 4096))
+        .unwrap_or(512);
+    let receipt = tokio::task::spawn_blocking(move || {
+        rustmesh_net::run_live_compressed_rpc_benchmark(tensor_kib)
+    })
+    .await;
+    match receipt {
+        Ok(r) => {
+            let msg = format!(
+                "Compressed QUIC RPC verified: BF16 {:.2}x ({:.2} GB/s enc, {:.2} GB/s dec via {}) | FP32 {:.2}x | Q4 raw bypass {:.1} us | est 1GbE effective {:.2} Gbps",
+                r.fp16_compression_ratio_x,
+                r.fp16_encode_gb_s,
+                r.fp16_decode_gb_s,
+                r.fp16_encoding_selected,
+                r.fp32_compression_ratio_x,
+                r.random_q4_bypass_us,
+                r.estimated_1gbe_effective_gbps
+            );
+            Json(json!({
+                "ok": r.ok,
+                "receipt": r,
+                "message": msg,
+                "checked_at_utc": utc_now(),
+            }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": format!("Compressed RPC bench failed: {e}") })),
+    }
+}
+
+/// `GET /v1/rustmesh/engines/mlx-readiness`: Probes live Apple Silicon `MLX` + Thunderbolt 5
+/// `JACCL` RDMA (`rdma_en*`) readiness on the active host.
+pub(crate) async fn mlx_readiness_handler() -> Json<Value> {
+    let root = crate::runtime_dir_path().join("engines");
+    let info = tokio::task::spawn_blocking(move || rustmesh_core::probe_mlx_jaccl_readiness(&root))
+        .await;
+    match info {
+        Ok(readiness) => Json(json!({
+            "ok": true,
+            "readiness": readiness,
+            "checked_at_utc": utc_now(),
+        })),
+        Err(e) => Json(json!({ "ok": false, "error": format!("MLX readiness probe failed: {e}") })),
+    }
+}
+
+/// `GET /v1/rustmesh/speculative/candidates`: Scans discovered local GGUF models and returns
+/// header-verified `EAGLE-3.1` / `MTP` / `DFlash2` / compact draft-head pairings.
+pub(crate) async fn speculative_candidates_handler(State(st): State<DaemonState>) -> Json<Value> {
+    let st_c = st.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let local = v2_features::discover_local_gguf_files(&st_c);
+        let paths: Vec<std::path::PathBuf> = local.into_iter().map(|(_, p, _)| p).collect();
+        let total_models = paths.len();
+        let candidates = rustmesh_core::discover_verified_speculative_candidates(&paths);
+        (total_models, candidates)
+    })
+    .await;
+    match res {
+        Ok((total_models, candidates)) => Json(json!({
+            "ok": true,
+            "scanned_models": total_models,
+            "verified_pair_count": candidates.len(),
+            "supported_draft_types": ["draft-eagle3", "draft-dflash2", "draft-dflash", "draft-mtp", "draft-dspark", "draft"],
+            "candidates": candidates,
+            "checked_at_utc": utc_now(),
+        })),
+        Err(e) => Json(json!({ "ok": false, "error": format!("Speculative scan failed: {e}") })),
+    }
 }

@@ -373,9 +373,21 @@ pub fn v220_hardware_support_matrix() -> Vec<HardwareSupportEntry> {
             status: "COMMUNITY_VERIFICATION_WELCOME".into(),
         },
         HardwareSupportEntry {
-            hardware_family: "Apple Silicon (M1-M5 Pro/Max/Ultra UMA)".into(),
+            hardware_family: "Apple Silicon M4 & M6 (Metal 3/4 UMA, Bare-Metal Proven)".into(),
             vendor: "apple".into(),
-            example_chips: "M4/M5 Max & Ultra (128-512 GB UMA @ 819 GB/s)".into(),
+            example_chips: "Apple M4 16GB (10c Metal 4 GPU), Apple M6 16GB (12c Metal 4 GPU)".into(),
+            arch_target: "apple_metal_uma".into(),
+            primary_backend: "Metal 3/4 SIMD-group + Zero-Copy HorizonKV Metal QBox + fcntl(F_NOCACHE)".into(),
+            key_speed_hacks: vec![
+                "Zero-copy Unified Memory Metal QBox GPU pipeline (754 us @ 1M tokens) + F_NOCACHE NVMe L4 (869 MB/s)".into(),
+                "75% wired UMA safety guard + auto-bootstrapped Metal llama.cpp + Mutual-Ed25519 QUIC RPC".into(),
+            ],
+            status: "LIVE_VERIFIED".into(),
+        },
+        HardwareSupportEntry {
+            hardware_family: "Apple Silicon (M1-M3, M5 & Pro/Max/Ultra UMA)".into(),
+            vendor: "apple".into(),
+            example_chips: "M1-M3, M5, and M4/M5 Pro/Max/Ultra (16-512 GB UMA)".into(),
             arch_target: "apple_metal_uma".into(),
             primary_backend: "Metal SIMD-group / MLX JACCL TB5 RDMA".into(),
             key_speed_hacks: vec![

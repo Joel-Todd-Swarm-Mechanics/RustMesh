@@ -72,6 +72,7 @@ pub struct ClusterLiveSnapshot {
     pub notifications: Value,
     pub benchmark: Value,
     pub sticky_kv: Value,
+    pub horizon_kv: Value,
     pub hardware_matrix: Value,
     pub oob_profiles: Value,
     pub fleet_models: Value,

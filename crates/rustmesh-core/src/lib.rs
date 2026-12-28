@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 pub mod engine_updater;
 pub mod flight_recorder;
+pub mod horizon_kv;
 pub mod native;
 pub mod operator_dataset;
 pub mod tah_quant;
@@ -36,17 +37,20 @@ pub use rustmesh_hw::GpuDeviceTelemetry;
 
 pub use engine_updater::{
     apply_local_engine_archives, assess_fleet_engine_skew, assess_model_engine_compatibility,
-    classify_gguf_model_role, compute_file_sha256_hex, consolidate_unix_companion_libs_and_shaders,
-    ensure_hub_engine_archives_cached, execute_atomic_engine_upgrade, fetch_llama_cpp_releases_json,
-    hub_archive_matches_peer, infer_llama_backend_for_gpu, inspect_gguf_header_quick,
-    inspect_staged_engine_build, is_cuda13_backend_or_archive, is_ultra_sparse_moe_arch,
+    bootstrap_mlx_isolated_venv, classify_gguf_model_role, compute_file_sha256_hex,
+    consolidate_unix_companion_libs_and_shaders, ensure_hub_engine_archives_cached,
+    execute_atomic_engine_upgrade, execute_atomic_mistralrs_upgrade, fetch_llama_cpp_releases_json,
+    fetch_mistralrs_releases_json, generate_mlx_jaccl_hostfile, hub_archive_matches_peer,
+    infer_llama_backend_for_gpu, inspect_gguf_header_quick, inspect_staged_engine_build,
+    is_cuda13_backend_or_archive, is_ultra_sparse_moe_arch,
     llama_list_devices_indicates_driver_mismatch, llama_list_devices_reports_gpu,
     min_llama_build_for_arch, parse_llama_cpp_build_number, probe_llama_binary_gpu_devices,
-    probe_llama_binary_version, recommended_ple_tensor_overrides, select_llama_cpp_release_assets,
-    total_gguf_model_bytes, EngineBinaryVersionInfo, EngineGpuSmokeReport,
-    EngineModelCompatibility, EngineReleaseAsset, EngineReleasePlan, EngineUpgradeOptions,
-    EngineUpgradeReport, FleetEngineSkewReport, GgufQuickInspection, StagedEngineBuildInfo,
-    LLAMA_CPP_RELEASES_API_URL, PLE_CPU_OFFLOAD_OVERRIDE,
+    probe_llama_binary_version, probe_mlx_jaccl_readiness, recommended_ple_tensor_overrides,
+    select_llama_cpp_release_assets, select_mistralrs_release_assets, total_gguf_model_bytes,
+    EngineBinaryVersionInfo, EngineGpuSmokeReport, EngineModelCompatibility, EngineReleaseAsset,
+    EngineReleasePlan, EngineUpgradeOptions, EngineUpgradeReport, FleetEngineSkewReport,
+    GgufQuickInspection, MlxJacclReadiness, StagedEngineBuildInfo, LLAMA_CPP_RELEASES_API_URL,
+    MISTRALRS_RELEASES_API_URL, PLE_CPU_OFFLOAD_OVERRIDE,
 };
 
 pub use flight_recorder::{

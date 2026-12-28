@@ -82,7 +82,7 @@ pub fn infer_llama_backend_for_gpu(gpu_name: &str, os_family: &str) -> &'static 
 
 // The publisher includes commit trailers in release notes. A compatible
 // repository licence alone does not override a disclosed contributor restriction.
-fn restricted_release_credit(release: &Value) -> bool {
+pub(super) fn restricted_release_credit(release: &Value) -> bool {
     let restricted = |s: &str| s.contains("claude") || s.contains("anthropic");
     if release.pointer("/author/login").and_then(Value::as_str)
         .is_some_and(|s| restricted(&s.to_ascii_lowercase()))
@@ -295,7 +295,7 @@ pub fn select_llama_cpp_release_assets(
     })
 }
 
-fn parse_github_asset(a: &Value, role: &str) -> Result<EngineReleaseAsset, String> {
+pub(super) fn parse_github_asset(a: &Value, role: &str) -> Result<EngineReleaseAsset, String> {
     let name = a
         .get("name")
         .and_then(Value::as_str)
@@ -599,13 +599,13 @@ fn github_releases_cache() -> &'static std::sync::Mutex<ReleasesCacheMap> {
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
 }
 
-fn get_cached_releases_json(key: &str) -> Option<Value> {
+pub(super) fn get_cached_releases_json(key: &str) -> Option<Value> {
     let guard = github_releases_cache().lock().ok()?;
     let (ts, val) = guard.get(key)?;
     (ts.elapsed() < GITHUB_RELEASES_CACHE_TTL).then(|| val.clone())
 }
 
-fn put_cached_releases_json(key: &str, val: &Value) {
+pub(super) fn put_cached_releases_json(key: &str, val: &Value) {
     if let Ok(mut guard) = github_releases_cache().lock() {
         guard.retain(|_, (ts, _)| ts.elapsed() < GITHUB_RELEASES_CACHE_TTL);
         if guard.len() >= 32 {
@@ -633,20 +633,20 @@ fn resolve_github_auth_token() -> Option<String> {
     None
 }
 
-enum GithubApiError {
+pub(super) enum GithubApiError {
     RateLimited(String),
     Other(String),
 }
 
 impl GithubApiError {
-    fn into_message(self) -> String {
+    pub(super) fn into_message(self) -> String {
         match self {
             Self::RateLimited(m) | Self::Other(m) => m,
         }
     }
 }
 
-fn fetch_github_api_json(url: &str) -> Result<Value, GithubApiError> {
+pub(super) fn fetch_github_api_json(url: &str) -> Result<Value, GithubApiError> {
     use std::io::Write as _;
 
     let auth_token = resolve_github_auth_token();
@@ -745,7 +745,7 @@ fn fetch_github_api_json(url: &str) -> Result<Value, GithubApiError> {
         .map_err(|e| GithubApiError::Other(format!("Failed parsing GitHub releases JSON: {e}")))
 }
 
-fn fetch_github_html(url: &str) -> Result<String, String> {
+pub(super) fn fetch_github_html(url: &str) -> Result<String, String> {
     let mut cmd = Command::new("curl");
     cmd.args([
         "-fsSL",
@@ -817,7 +817,7 @@ pub(super) fn parse_llama_cpp_releases_html_sections(html: &str) -> Vec<(String,
     out
 }
 
-fn strip_html_tags_compact(html: &str) -> String {
+pub(super) fn strip_html_tags_compact(html: &str) -> String {
     let mut out = String::with_capacity(html.len().min(4096));
     let mut in_tag = false;
     for ch in html.chars() {
@@ -894,7 +894,7 @@ pub(super) fn parse_llama_cpp_expanded_assets_html(tag: &str, html: &str, body: 
     })
 }
 
-fn extract_sha256_digest_from_html_window(window: &str) -> Option<String> {
+pub(super) fn extract_sha256_digest_from_html_window(window: &str) -> Option<String> {
     let mut pos = 0usize;
     while let Some(rel) = window[pos..].find("sha256:") {
         let start = pos + rel + "sha256:".len();

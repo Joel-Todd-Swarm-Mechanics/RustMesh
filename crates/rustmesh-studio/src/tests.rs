@@ -694,7 +694,14 @@ fn cooperative_model_metadata_failure_blocks_launch() {
         let digest = blake3::hash(&std::fs::read(native).unwrap()).to_hex().to_string();
         std::fs::write(&sidecar, &digest).unwrap();
         let update = apply_pending_studio_staged_update(&exe).expect("verified native swap");
-        assert_eq!(blake3::hash(&std::fs::read(&exe).unwrap()).to_hex().as_str(), digest);
+        // On macOS, fresh-inode ad-hoc codesigning mutates LC_CODE_SIGNATURE after verifying the
+        // staged BLAKE3 digest and recomputes `expected_hash_hex()`; on Windows/Linux it matches verbatim.
+        assert_eq!(
+            blake3::hash(&std::fs::read(&exe).unwrap()).to_hex().as_str(),
+            update.expected_hash_hex()
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(update.expected_hash_hex(), digest);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

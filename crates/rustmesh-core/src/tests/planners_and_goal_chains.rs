@@ -255,8 +255,8 @@ use super::*;
         let custom_fits = recommend_models_from_catalog(&ext_cat, "NVIDIA GeForce RTX 5090", 31_000, 65_536);
         assert!(custom_fits.iter().any(|m| m.bundle_id == "custom-nvfp4-fixture" && m.fit_tier == "full_vram_resident"));
 
-        // 5. v2.2.0 Universal 13-Family Hardware Support Matrix
-        assert_eq!(v220_hardware_support_matrix().len(), 13);
+        // 5. Universal 14-Family Hardware Support Matrix (including bare-metal proven Apple M4 & M6)
+        assert_eq!(v220_hardware_support_matrix().len(), 14);
     }
 
     #[test]

@@ -351,8 +351,16 @@ pub(crate) fn probe_local_http_liveness(url: &str) -> bool {
     let Some((addr, host_header, path)) = normalize_local_probe_socket_addr(url) else {
         return false;
     };
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(2_500)) else {
-        return false;
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(2_500)) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            std::thread::sleep(Duration::from_millis(250));
+            match TcpStream::connect_timeout(&addr, Duration::from_millis(2_500)) {
+                Ok(s) => s,
+                Err(_) => return false,
+            }
+        }
+        Err(_) => return false,
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(3_000)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(1_500)));

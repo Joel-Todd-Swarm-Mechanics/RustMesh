@@ -20,6 +20,7 @@ const PUBLIC_ROOT_FILES: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
     "README.md",
+    "server.json",
     "AUTHORS.md",
     "CITATION.cff",
     "LICENSE",
@@ -57,7 +58,13 @@ const PUBLIC_ALLOWLIST_FILES: &[&str] = &[
     "docs/HARDWARE_TUNING_GUIDE.md",
     "docs/PROVEN_COMPATIBILITY_MATRIX.md",
     "docs/ARCHITECTURE.md",
+    "docs/GOOD_FIRST_ISSUES.md",
     "docs/RUSTMESH_UNIVERSAL_CLIENT_STANDARD.md",
+    "packaging/homebrew/rustmesh.rb",
+    "packaging/winget/SwarmMechanics.RustMesh.yaml",
+    "packaging/linux/DEBIAN/control",
+    "packaging/linux/rustmesh-studio.desktop",
+    "packaging/linux/README.md",
     "deploy/observability/prometheus-alerts.yml",
     "deploy/observability/grafana-rustmesh-dashboard.json",
     "deploy/packaging/README.md",
@@ -312,8 +319,11 @@ jobs:
           if [ -f "$BIN_SRC/rustmesh-tray${{ matrix.ext }}" ]; then
             cp "$BIN_SRC/rustmesh-tray${{ matrix.ext }}" "$STAGE/"
           fi
-          cp LICENSE NOTICE AUTHORS.md CITATION.cff README.md "$STAGE/"
+          cp LICENSE NOTICE AUTHORS.md CITATION.cff README.md server.json "$STAGE/"
           cp -r usb-kit "$STAGE/"
+          if [ "${{ matrix.target }}" = "macos-aarch64" ] && [ "$(uname -m)" = "arm64" ]; then
+            "./target/release/rustmesh-node" package-macos-app --source-dir "$BIN_SRC" --out "$STAGE" --json
+          fi
           "./target/release/rustmesh-node${{ matrix.ext }}" sbom --cargo-lock Cargo.lock --artifacts-dir "$BIN_SRC" --out "dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}.cdx.json"
           if [ "${{ matrix.target }}" = "windows-x86_64" ]; then
             ARCHIVE="rustmesh-${{ inputs.tag }}-windows-x86_64.zip"
@@ -389,6 +399,11 @@ jobs:
           curl -fsS http://127.0.0.1:19435/livez | grep -q '"ok":true'
           curl -fsS http://127.0.0.1:19435/v1/rustmesh/compute-state | grep -q '"ok":true'
           curl -fsS http://127.0.0.1:19435/v1/rustmesh/openapi.json | grep -q '"openapi":"3.1.0"'
+          curl -fsS http://127.0.0.1:19435/v1/rustmesh/mesh/multipath | grep -q '"ok":true'
+          curl -fsS http://127.0.0.1:19435/v1/rustmesh/kv-sessions | grep -q '"ok":true'
+          curl -fsS http://127.0.0.1:19435/v1/rustmesh/speculative/candidates | grep -q '"ok":true'
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"1.0"}}}\n' \
+            | "$RUN_DIR/rustmesh-node${{ matrix.ext }}" mcp-server --url http://127.0.0.1:19999 | grep -q '"rustmesh-mcp"'
           "$RUN_DIR/rustmesh-node${{ matrix.ext }}" bench --concurrency 50 --daemon 127.0.0.1:19435 --control-plane
           if [ -f "$RUN_DIR/rustmesh-tray${{ matrix.ext }}" ]; then
             RUSTMESH_DAEMON_URL="http://127.0.0.1:19435" "$RUN_DIR/rustmesh-tray${{ matrix.ext }}" --status --json | grep -q '"online":true'

@@ -69,7 +69,10 @@ pub(super) struct Block {
 }
 pub(super) enum State {
     Recurrent(Box<delta::Cache>),
-    History { keys: KvBuffer, values: KvBuffer },
+    History {
+        keys: Box<KvBuffer>,
+        values: Box<KvBuffer>,
+    },
 }
 impl State {
     pub fn new(h: &Geometry, kv: usize, recurrent: bool, kv_quant: KvCacheQuant) -> Self {
@@ -79,8 +82,8 @@ impl State {
             )))
         } else {
             Self::History {
-                keys: KvBuffer::empty(kv_quant, kv),
-                values: KvBuffer::empty(kv_quant, kv),
+                keys: Box::new(KvBuffer::empty(kv_quant, kv)),
+                values: Box::new(KvBuffer::empty(kv_quant, kv)),
             }
         }
     }
@@ -198,7 +201,7 @@ impl Block {
         match (&self.mix, cache) {
             (Mixer::Delta(layer), State::Recurrent(c)) => layer.forward(c, &src, &mut dst, s.rms),
             (Mixer::Attention(layer), State::History { keys, values }) => {
-                layer.forward(s, pos, &src, &mut dst, (keys, values))
+                layer.forward(s, pos, &src, &mut dst, (keys.as_mut(), values.as_mut()))
             }
             _ => return Err("Hybrid cache type mismatch".into()),
         }?;
@@ -329,17 +332,33 @@ impl Attention {
             let mut q = vec![0.; w];
             let packed = &query[i * 2 * w..(i + 1) * 2 * w];
             norm_rotate(&packed[..w], &self.qnorm, &mut q);
-            let mut scores = (0..history_len)
-                .map(|t| keys_ref.dot_head(t, f, &q) * factor)
-                .collect::<Vec<_>>();
-            let max = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let mut sum = 0.;
-            for v in &mut scores {
-                *v = (*v - max).exp();
-                sum += *v
-            }
-            for (t, y) in scores.into_iter().enumerate() {
-                values_ref.axpy_head(t, f, y / sum, result);
+            if let Some(active_rows) = keys_ref.select_horizon_positions(0, history_len, f, &q) {
+                let mut scores: Vec<f32> = active_rows
+                    .iter()
+                    .map(|&t| keys_ref.dot_head(t, f, &q) * factor)
+                    .collect();
+                let max = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let mut sum = 0.;
+                for v in &mut scores {
+                    *v = (*v - max).exp();
+                    sum += *v;
+                }
+                for (&t, y) in active_rows.iter().zip(scores) {
+                    values_ref.axpy_head(t, f, y / sum, result);
+                }
+            } else {
+                let mut scores = (0..history_len)
+                    .map(|t| keys_ref.dot_head(t, f, &q) * factor)
+                    .collect::<Vec<_>>();
+                let max = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let mut sum = 0.;
+                for v in &mut scores {
+                    *v = (*v - max).exp();
+                    sum += *v
+                }
+                for (t, y) in scores.into_iter().enumerate() {
+                    values_ref.axpy_head(t, f, y / sum, result);
+                }
             }
             for (v, g) in result.iter_mut().zip(&packed[w..]) {
                 *v /= 1. + (-*g).exp()

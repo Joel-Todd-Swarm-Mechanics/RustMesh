@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RustMesh Studio
+Comment=Distributed Local GPU Cluster & AI Control Plane
+Exec=rustmesh-studio
+Icon=rustmesh-studio
+Terminal=false
+Categories=Development;Utility;System;
+Keywords=AI;LLM;GPU;Cluster;QUIC;MCP;
+StartupWMClass=rustmesh-studio

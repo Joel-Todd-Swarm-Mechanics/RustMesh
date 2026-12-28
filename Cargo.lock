@@ -2949,10 +2949,11 @@ dependencies = [
 
 [[package]]
 name = "rustmesh_core"
-version = "2.4.2"
+version = "2.6.0"
 dependencies = [
  "blake3",
  "chrono",
+ "libc",
  "libloading",
  "rayon",
  "rustmesh_hw",
@@ -2964,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "rustmesh_daemon"
-version = "2.4.2"
+version = "2.6.0"
 dependencies = [
  "axum",
  "blake3",
@@ -2987,7 +2988,7 @@ dependencies = [
 
 [[package]]
 name = "rustmesh_hw"
-version = "2.4.2"
+version = "2.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2995,7 +2996,7 @@ dependencies = [
 
 [[package]]
 name = "rustmesh_net"
-version = "2.4.2"
+version = "2.6.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -3016,7 +3017,7 @@ dependencies = [
 
 [[package]]
 name = "rustmesh_node"
-version = "2.4.2"
+version = "2.6.0"
 dependencies = [
  "blake3",
  "hex",
@@ -3032,7 +3033,7 @@ dependencies = [
 
 [[package]]
 name = "rustmesh_studio"
-version = "2.4.2"
+version = "2.6.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -3049,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "rustmesh_tray"
-version = "2.4.2"
+version = "2.6.0"
 dependencies = [
  "blake3",
  "serde_json",

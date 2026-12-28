@@ -299,9 +299,14 @@ impl RealProcessSupervisor {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .is_some_and(|s| !s.eq_ignore_ascii_case("auto") && !s.eq_ignore_ascii_case("f32"))
+                .is_some_and(|s| {
+                    !matches!(
+                        s.to_ascii_lowercase().as_str(),
+                        "auto" | "f32" | "q8_0" | "q8" | "horizon_l4" | "hkv" | "horizon"
+                    )
+                })
         {
-            return Err("rustmesh_native supports one greedy slot with F32 KV, without RPC, chunked-prefill, draft, projector or control-vector options.".into());
+            return Err("rustmesh_native supports one greedy slot with f32, q8_0, or horizon_l4 KV, without RPC, chunked-prefill, draft, projector or control-vector options.".into());
         }
         if req.context_tokens == Some(0) || req.cpu_threads == Some(0) {
             return Err("Native context and thread count must be positive.".into());
@@ -313,7 +318,14 @@ impl RealProcessSupervisor {
             req.estimated_vram_mib = Some(0);
         }
         req.spec_type = Some("none".into());
-        req.kv_cache_quant = Some("f32".into());
+        let resolved_kv = req
+            .kv_cache_quant
+            .as_deref()
+            .and_then(|s| rustmesh_core::native::KvCacheQuant::parse(s).ok())
+            .unwrap_or_default()
+            .as_str()
+            .to_string();
+        req.kv_cache_quant = Some(resolved_kv);
         Ok(())
     }
 
@@ -356,12 +368,16 @@ impl RealProcessSupervisor {
             context.to_string(),
             threads.to_string(),
         ];
+        let kv_quant_str = req.kv_cache_quant.as_deref().unwrap_or("f32");
         let mut applied = vec![
             "greedy_sampling=on".into(),
             "parallel_slots=1".into(),
-            "kv_cache_type=f32".into(),
+            format!("kv_cache_type={kv_quant_str}"),
             format!("cpu_threads={threads}"),
         ];
+        if kv_quant_str != "f32" {
+            args.extend(["--kv-quant".into(), kv_quant_str.to_string()]);
+        }
         if req.native_cuda() {
             let mib = req.estimated_vram_mib.ok_or("Missing native CUDA budget")?;
             args.extend(["--cuda-mib".into(), mib.to_string()]);
@@ -584,6 +600,8 @@ impl RealProcessSupervisor {
                 let probed_build =
                     rustmesh_core::probe_llama_binary_version(Path::new(&bin)).build_number;
                 let use_kv_unified = should_enable_kv_unified(parallel, probed_build);
+                let kv_slots_dir = crate::runtime_dir_path().join("kv_slots");
+                let _ = std::fs::create_dir_all(&kv_slots_dir);
                 let mut args = vec![
                     "--host".into(),
                     "127.0.0.1".into(),
@@ -612,6 +630,8 @@ impl RealProcessSupervisor {
                     batch_size.to_string(),
                     "--cache-reuse".into(),
                     if use_kv_unified { "0" } else { "256" }.into(),
+                    "--slot-save-path".into(),
+                    kv_slots_dir.display().to_string(),
                     "--jinja".into(),
                     "--metrics".into(),
                 ];
@@ -1003,6 +1023,10 @@ impl RealProcessSupervisor {
                     let resolved_draft = resolve_gguf_model_path(&draft)?;
                     let draft_insp =
                         rustmesh_core::inspect_gguf_header_quick(Path::new(&resolved_draft));
+                    let header_pair_check = rustmesh_core::verify_draft_pair_headers(
+                        Path::new(&resolved_model),
+                        Path::new(&resolved_draft),
+                    );
                     let fork_only_arch = draft_insp
                         .architecture
                         .as_deref()
@@ -1023,6 +1047,10 @@ impl RealProcessSupervisor {
                         args.push("--spec-type".into());
                         args.push("none".into());
                         applied.push(format!("auto_disabled_negative_drafter={reason}"));
+                    } else if let Err(vocab_err) = header_pair_check {
+                        args.push("--spec-type".into());
+                        args.push("none".into());
+                        applied.push(format!("skipped_incompatible_draft_header={vocab_err}"));
                     } else if let Some(unsupported_arch) = fork_only_arch {
                         args.push("--spec-type".into());
                         args.push("none".into());
@@ -1034,11 +1062,18 @@ impl RealProcessSupervisor {
                         let explicit_spec = req.spec_type.as_deref().map(str::trim);
                         let supports_dflash = probed_build.unwrap_or(13_525) >= 13_435;
                         let supports_v2 = probed_build.unwrap_or(13_525) >= 13_450;
-                        let is_dflash2 = supports_v2
+                        let is_eagle3 = dl.contains("eagle3.1")
+                            || dl.contains("eagle-3.1")
+                            || dl.contains("eagle3")
+                            || dl.contains("eagle-3")
+                            || explicit_spec == Some("draft-eagle3");
+                        let is_dflash2 = !is_eagle3
+                            && supports_v2
                             && (dl.contains("dflash2")
                                 || dl.contains("dflash-2")
                                 || explicit_spec == Some("draft-dflash2"));
-                        let is_dflash1 = !is_dflash2
+                        let is_dflash1 = !is_eagle3
+                            && !is_dflash2
                             && (dl.contains("dflash")
                                 || dl.contains("sagittarius")
                                 || explicit_spec == Some("draft-dflash")
@@ -1060,7 +1095,9 @@ impl RealProcessSupervisor {
                                     || draft_leaf.starts_with("mtp_")
                                     || dl.contains("mtp-2")
                                     || dl.contains("mtp2"));
-                            let default_gamma = if is_dflash2 || is_dflash1 || is_dspark {
+                            let default_gamma = if is_eagle3 {
+                                6
+                            } else if is_dflash2 || is_dflash1 || is_dspark {
                                 7
                             } else if is_two_head_mtp2 {
                                 2
@@ -1086,7 +1123,13 @@ impl RealProcessSupervisor {
                                 args.push("--spec-draft-device".into());
                                 args.push("CUDA0".into());
                             }
-                            if is_dflash2 {
+                            if is_eagle3 {
+                                args.push("--spec-type".into());
+                                args.push("draft-eagle3".into());
+                                args.push("--spec-draft-p-min".into());
+                                args.push("0.45".into());
+                                applied.push(format!("header_verified_eagle3_speculative_n_max={gamma}"));
+                            } else if is_dflash2 {
                                 args.push("--spec-type".into());
                                 args.push("draft-dflash2".into());
                                 applied.push(format!("adaptive_dflash2_block_diffusion_n_max={gamma}"));
@@ -1359,12 +1402,17 @@ impl RealProcessSupervisor {
                     args.push(resolved_model_str.clone());
                     applied.push("pure_rust_mistralrs_gguf=on".into());
                 } else {
+                    let isq_mode = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                        "AFQ4"
+                    } else {
+                        "Q4K"
+                    };
                     args.push("--isq".into());
-                    args.push("Q4K".into());
+                    args.push(isq_mode.into());
                     args.push("plain".into());
                     args.push("-m".into());
                     args.push(req.model.clone());
-                    applied.push("pure_rust_mistralrs_isq_q4k=on".into());
+                    applied.push(format!("pure_rust_mistralrs_isq={isq_mode}"));
                 }
                 applied.push("paged_attention_and_prefix_cache=on".into());
                 Ok(BuiltLaunchCommand {

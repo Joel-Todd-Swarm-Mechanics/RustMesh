@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "RustMesh encrypted QUIC mesh hub, inference gateway, worker supervisor and native Studio telemetry"
 
 [[bin]]

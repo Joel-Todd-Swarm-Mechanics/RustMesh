@@ -4,6 +4,8 @@ mod fixer_advisor;
 mod fixer_closed_loop;
 mod fixer_llm_client;
 mod fixer_proof;
+mod horizon_kv_routes;
+mod kv_sessions;
 mod moe_plan_routes;
 mod operator_inbox_and_bench;
 mod operator_peers_and_oob;
@@ -15,6 +17,8 @@ mod telemetry;
 
 pub(crate) use fixer_llm_client::*;
 pub(crate) use fixer_proof::*;
+pub(crate) use horizon_kv_routes::*;
+pub(crate) use kv_sessions::*;
 pub(crate) use moe_plan_routes::*;
 pub(crate) use operator_inbox_and_bench::*;
 pub(crate) use operator_peers_and_oob::*;

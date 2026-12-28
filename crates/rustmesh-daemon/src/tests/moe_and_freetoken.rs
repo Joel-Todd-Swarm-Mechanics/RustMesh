@@ -660,7 +660,8 @@ async fn freetoken_adapter_contract_routes_attached_model_and_honours_yield() {
             "total_params_b": 284.0, "active_params_b": 21.0, "routed_experts_top_k": 8,
             "layers": 64, "usable_vram_gb": 20.5, "total_vram_gb": 24.0,
             "host_total_ram_gb": 191.7, "host_free_ram_gb": 155.0,
-            "nvme_free_gb": 447.0, "pcie_dma_gbps": 0.0, "ram_bandwidth_gbps": 0.0
+            "nvme_free_gb": 447.0, "pcie_dma_gbps": 0.0, "ram_bandwidth_gbps": 0.0,
+            "unified_memory_architecture": false
         })).send().await.unwrap().json().await.unwrap();
     assert_eq!(adaptive["plan"]["moe_strategy"], "hybrid");
     assert_eq!(adaptive["expert_profile"]["placement_mode"], "backend_adaptive");

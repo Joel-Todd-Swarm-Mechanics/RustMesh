@@ -28,6 +28,7 @@ pub struct QuicMeter {
     tunnel_total: [u64; 2],
     tunnel_flow: Option<[u64; 2]>,
     interval_ms: Option<u64>,
+    rpc_compression: Arc<crate::compressed_rpc::RpcCompressionCounters>,
 }
 
 impl QuicMeter {
@@ -65,6 +66,16 @@ impl QuicMeter {
 
     pub(crate) fn tunnel_counters(&self) -> Arc<[std::sync::atomic::AtomicU64; 2]> {
         Arc::clone(&self.tunnel)
+    }
+
+    pub(crate) fn rpc_compression_counters(
+        &self,
+    ) -> Arc<crate::compressed_rpc::RpcCompressionCounters> {
+        Arc::clone(&self.rpc_compression)
+    }
+
+    pub fn rpc_compression_snapshot(&self) -> crate::compressed_rpc::RpcCompressionSnapshot {
+        self.rpc_compression.snapshot()
     }
 
     /// Hub TX and RX in the exact interval sampled for the wire counters.
@@ -169,6 +180,8 @@ pub struct ConnectedPeerRecord {
     pub quic_sent_bytes: u64,
     #[serde(default)]
     pub quic_recv_bytes: u64,
+    #[serde(default)]
+    pub rpc_compression: crate::compressed_rpc::RpcCompressionSnapshot,
     pub active_requests: u32,
     pub connected_at_epoch_s: u64,
     pub last_heartbeat_epoch_s: u64,
@@ -664,6 +677,7 @@ impl MeshHubRegistry {
                     rec.quic_rates = rec.quic_meter.fresh_at(at);
                     rec.quic_flow_bytes_per_second = rec.quic_meter.flow_at(at);
                 }
+                rec.rpc_compression = rec.quic_meter.rpc_compression_snapshot();
                 if rec.gpus.is_empty() && rec.node.total_vram_or_uma_mib > 0 {
                     let total = rec.node.total_vram_or_uma_mib;
                     let free = rec.node.usable_vram_mib.min(total);

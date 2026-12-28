@@ -92,15 +92,15 @@ pub(crate) fn encode_powershell_utf16le_base64(script: &str) -> String {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    let mut chunks = bytes.chunks_exact(3);
-    for c in &mut chunks {
+    let (chunks, remainder) = bytes.as_chunks::<3>();
+    for c in chunks {
         let n = ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32);
         out.push(ALPH[((n >> 18) & 0x3f) as usize] as char);
         out.push(ALPH[((n >> 12) & 0x3f) as usize] as char);
         out.push(ALPH[((n >> 6) & 0x3f) as usize] as char);
         out.push(ALPH[(n & 0x3f) as usize] as char);
     }
-    match chunks.remainder() {
+    match remainder {
         [b0] => {
             let n = u32::from(*b0) << 16;
             out.push(ALPH[((n >> 18) & 0x3f) as usize] as char);

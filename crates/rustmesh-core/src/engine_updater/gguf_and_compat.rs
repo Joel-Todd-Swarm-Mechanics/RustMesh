@@ -28,6 +28,10 @@ pub struct GgufQuickInspection {
     pub block_count: Option<u32>,
     #[serde(default)]
     pub expert_count: Option<u32>,
+    #[serde(default)]
+    pub vocab_size: Option<u32>,
+    #[serde(default)]
+    pub embedding_length: Option<u32>,
     pub has_per_layer_token_embd: bool,
     pub inspected_binary_header: bool,
 }
@@ -346,6 +350,8 @@ pub fn inspect_gguf_header_quick(path: &Path) -> GgufQuickInspection {
             gguf_version: None,
             block_count: None,
             expert_count: None,
+            vocab_size: None,
+            embedding_length: None,
             has_per_layer_token_embd: fallback_ple,
             inspected_binary_header: false,
         };
@@ -369,6 +375,8 @@ pub fn inspect_gguf_header_quick(path: &Path) -> GgufQuickInspection {
             gguf_version: None,
             block_count: None,
             expert_count: None,
+            vocab_size: None,
+            embedding_length: None,
             has_per_layer_token_embd: fallback_ple,
             inspected_binary_header: false,
         };
@@ -382,6 +390,8 @@ pub fn inspect_gguf_header_quick(path: &Path) -> GgufQuickInspection {
             gguf_version: None,
             block_count: None,
             expert_count: None,
+            vocab_size: None,
+            embedding_length: None,
             has_per_layer_token_embd: fallback_ple,
             inspected_binary_header: false,
         };
@@ -393,10 +403,17 @@ pub fn inspect_gguf_header_quick(path: &Path) -> GgufQuickInspection {
     let model_name = extract_gguf_string_kv(&buf, b"general.name");
     let block_count = arch
         .as_deref()
-        .and_then(|a| extract_gguf_uint_kv(&buf, format!("{a}.block_count").as_bytes()));
+        .and_then(|a| extract_gguf_uint_kv_bounded(&buf, format!("{a}.block_count").as_bytes(), 1, 1024));
     let expert_count = arch
         .as_deref()
-        .and_then(|a| extract_gguf_uint_kv(&buf, format!("{a}.expert_count").as_bytes()));
+        .and_then(|a| extract_gguf_uint_kv_bounded(&buf, format!("{a}.expert_count").as_bytes(), 1, 1024));
+    let vocab_size = arch
+        .as_deref()
+        .and_then(|a| extract_gguf_uint_kv_bounded(&buf, format!("{a}.vocab_size").as_bytes(), 256, 2_000_000))
+        .or_else(|| extract_gguf_array_len_kv(&buf, b"tokenizer.ggml.tokens", 256, 2_000_000));
+    let embedding_length = arch
+        .as_deref()
+        .and_then(|a| extract_gguf_uint_kv_bounded(&buf, format!("{a}.embedding_length").as_bytes(), 64, 131_072));
     let has_tensor_marker = find_subslice(&buf, b"per_layer_token_embd").is_some();
     let arch_implies_ple = arch
         .as_deref()
@@ -408,6 +425,8 @@ pub fn inspect_gguf_header_quick(path: &Path) -> GgufQuickInspection {
         gguf_version: Some(version),
         block_count,
         expert_count,
+        vocab_size,
+        embedding_length,
         has_per_layer_token_embd: has_tensor_marker || arch_implies_ple || fallback_ple,
         inspected_binary_header: true,
     }
@@ -444,7 +463,7 @@ fn extract_gguf_string_kv(buf: &[u8], key: &[u8]) -> Option<String> {
 }
 
 /// Scans a GGUF v2/v3 header slice for a `u32` (type=4) or `u64` (type=10) integer KV entry.
-fn extract_gguf_uint_kv(buf: &[u8], key: &[u8]) -> Option<u32> {
+fn extract_gguf_uint_kv_bounded(buf: &[u8], key: &[u8], min_v: u32, max_v: u32) -> Option<u32> {
     let mut offset = 0usize;
     while let Some(rel) = find_subslice(&buf[offset..], key) {
         let pos = offset + rel;
@@ -457,13 +476,39 @@ fn extract_gguf_uint_kv(buf: &[u8], key: &[u8]) -> Option<u32> {
             let vtype = u32::from_le_bytes(buf[after_key..after_key + 4].try_into().ok()?);
             if vtype == 4 {
                 let v = u32::from_le_bytes(buf[after_key + 4..after_key + 8].try_into().ok()?);
-                if (1..=1024).contains(&v) {
+                if (min_v..=max_v).contains(&v) {
                     return Some(v);
                 }
             } else if vtype == 10 && after_key + 12 <= buf.len() {
                 let v = u64::from_le_bytes(buf[after_key + 4..after_key + 12].try_into().ok()?);
-                if (1..=1024).contains(&v) {
+                if (u64::from(min_v)..=u64::from(max_v)).contains(&v) {
                     return Some(v as u32);
+                }
+            }
+        }
+        offset = pos + 1;
+    }
+    None
+}
+
+/// Scans a GGUF v2/v3 header slice for an array KV entry (`vtype=9`, `elem_type: u32`, `len: u64`)
+/// such as `tokenizer.ggml.tokens` to extract exact tokenizer vocabulary size without parsing strings.
+fn extract_gguf_array_len_kv(buf: &[u8], key: &[u8], min_v: u32, max_v: u32) -> Option<u32> {
+    let mut offset = 0usize;
+    while let Some(rel) = find_subslice(&buf[offset..], key) {
+        let pos = offset + rel;
+        let after_key = pos + key.len();
+        let len_ok = pos >= 8 && {
+            let klen = u64::from_le_bytes(buf[pos - 8..pos].try_into().ok()?) as usize;
+            klen == key.len()
+        };
+        if len_ok && after_key + 16 <= buf.len() {
+            let vtype = u32::from_le_bytes(buf[after_key..after_key + 4].try_into().ok()?);
+            if vtype == 9 {
+                let arr_len =
+                    u64::from_le_bytes(buf[after_key + 8..after_key + 16].try_into().ok()?);
+                if (u64::from(min_v)..=u64::from(max_v)).contains(&arr_len) {
+                    return Some(arr_len as u32);
                 }
             }
         }
@@ -608,6 +653,8 @@ pub fn assess_model_engine_compatibility(
             gguf_version: None,
             block_count: None,
             expert_count: None,
+            vocab_size: None,
+            embedding_length: None,
             has_per_layer_token_embd: filename_implies_ple_table(model_hint),
             inspected_binary_header: false,
         },

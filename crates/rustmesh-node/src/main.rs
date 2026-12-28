@@ -91,8 +91,11 @@ fn usage_text() -> String {
            rustmesh-node export-cleanroom [--dest <dir>] [--repo-url <url>] [--copyright-holder <name>] [--init-git | --sync-existing] [--json]\n\
            rustmesh-node fixer-setup [--download] [--size 1.7b|4b|8b] [--enable] [--gguf-url <url>] [--fallback-url <url>] [--include-lora] [--use-model <id>] [--export-training-kit <dir>] [--json]\n\
            rustmesh-node install [--source-dir <dir>] [--install-dir <dir>] [--desktop-shortcut] [--uninstall] [--dry-run] [--json]\n\
+           rustmesh-node package-macos-app [--source-dir <dir>] [--out <dir>] [--apple-identity <id>] [--json]\n\
            rustmesh-node build-usb-kit [--dest <dir>] [--hub 127.0.0.1:11435] [--include-hub-app] [--json]\n\
            rustmesh-node freetoken-stress [--daemon 127.0.0.1:11435] [--requests 320] [--concurrency 48] [--live-upstream <url> | --allow-local-simulator] [--model <alias>] [--json]\n\
+           rustmesh-node horizon-kv [plan|bench|turboquant-bench|sessions] [--tokens 65536] [--context 1048576] [--model <gguf>] [--buffered] [--cpu-only] [--keep-session] [--json]\n\
+           rustmesh-node soak-runner [--hours 4 | --minutes 30 | --seconds 120] [--daemon 127.0.0.1:11435] [--hkv-tokens 32768] [--out <report.json>] [--json]\n\
            rustmesh-node apple-silicon-stress [--json]\n\
            rustmesh-node verify-remote --host <ip> [--port 22] [--user <user>] [--os macos|linux] [--ssh-key <path>] [--password-env <ENV_VAR>] [--pull-releases-dir <dir>] [--with-freetoken] [--dry-run] [--json]\n\
            rustmesh-node chaos-gauntlet [--scenarios 1000]\n\
@@ -154,11 +157,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "install" => {
             script_ops::installer::run_cross_os_install_cli(&args[1..])?;
         }
+        "package-macos-app" => {
+            script_ops::macos_bundle::run_package_macos_app_cli(&args[1..])?;
+        }
         "build-usb-kit" => {
             script_ops::usb_kit::run_build_usb_kit_cli(&args[1..])?;
         }
         "freetoken-stress" => {
             script_ops::freetoken_stress::run_freetoken_stress_cli(&args[1..]).await?;
+        }
+        "horizon-kv" => {
+            script_ops::horizon_kv_cli::run_horizon_kv_cli(&args[1..])?;
+        }
+        "soak-runner" => {
+            script_ops::soak_runner::run_soak_runner_cli(&args[1..]).await?;
         }
         "apple-silicon-stress" => {
             script_ops::apple_silicon_stress::run_apple_silicon_stress_cli(&args[1..])?;

@@ -9,17 +9,29 @@
 //! - `peer_client.rs`: `MeshQuicPeerClient`, Happy-Eyeballs dialer & peer-side reverse tunnels
 //! - `lib.rs`: `MeshQuicHub`, QUIC transport tuning & Hub-side encrypted tunnels
 
+pub mod compressed_rpc;
 pub mod discovery;
+pub mod multipath;
 pub mod net_routes;
 pub mod peer_client;
 pub mod protocol;
 pub mod registry;
 pub mod tls;
 
+pub use compressed_rpc::{
+    byte_shuffle_into, byte_unshuffle_into, decode_rpc_frame_payload, encode_rpc_frame,
+    lz4_compress_block, lz4_decompress_block, relay_compress_to_quic, relay_decompress_from_quic,
+    run_live_compressed_rpc_benchmark, CompressedRpcBenchReceipt, FrameEncoding,
+    RpcCompressionCounters, RpcCompressionSnapshot, RpcWireCodec,
+};
 pub use discovery::{
     compute_file_blake3, expand_multishard_gguf_names, listen_for_lan_beacons,
     spawn_lan_beacon_broadcaster, spawn_signed_lan_beacon_broadcaster, LanDiscoveryBeacon,
     ModelShardDigest,
+};
+pub use multipath::{
+    classify_multipath_medium, compute_multipath_stripe_plan, discover_live_multipath_plan,
+    MultipathMedium, MultipathNicCandidate, MultipathStripePlan, PathHealthState,
 };
 pub use net_routes::{
     classify_connection_route, discover_local_bind_ipv4s, discover_local_ipv4_interfaces,

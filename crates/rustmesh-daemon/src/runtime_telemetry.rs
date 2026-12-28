@@ -112,6 +112,13 @@ impl RuntimeTelemetry {
             || path == "/v1/rustmesh/security/alert-webhook/test"
             || path == "/v1/rustmesh/patrol/run"
             || path == "/v1/rustmesh/benchmark/run"
+            || path == "/v1/rustmesh/horizon-kv/bench"
+            || path == "/v1/rustmesh/horizon-kv/turboquant-bench"
+            || path == "/v1/rustmesh/kv-sessions/save"
+            || path == "/v1/rustmesh/kv-sessions/restore"
+            || path == "/v1/rustmesh/disaggregated/execute"
+            || path == "/v1/rustmesh/mesh/connect-peer"
+            || path == "/v1/rustmesh/mesh/compressed-rpc/bench"
             || path == "/v1/rustmesh/engines/upgrade"
             || path == "/v1/rustmesh/engines/updates"
             || path == "/v1/rustmesh/app/updates"
@@ -243,8 +250,9 @@ mod tests {
         let rt = RuntimeTelemetry::new();
         rt.record_http_request("GET", "/livez", 200, Duration::from_micros(320));
         rt.record_http_request("GET", "/health", 200, Duration::from_millis(620));
-        // Long-lived chat stream should NOT count as a slow control-plane wedge
+        // Long-lived chat stream and explicit NVMe/GPU benchmark routes should NOT count as slow control-plane wedges
         rt.record_http_request("POST", "/v1/chat/completions", 200, Duration::from_secs(12));
+        rt.record_http_request("POST", "/v1/rustmesh/horizon-kv/bench", 200, Duration::from_millis(1200));
         rt.record_event_loop_lag(4);
         rt.record_event_loop_lag(75);
 

@@ -97,6 +97,11 @@ pub(crate) const UPSTREAM_WATCHLIST: &[UpstreamWatchTarget] = &[
         category: "inference_engine",
         reason: "Apache-2.0 standalone C++20/CUDA/ROCm/Metal engine with EXL3 mixed-bit MoE, adaptive speculative decoding, and NVMe radix prefix cache",
     },
+    UpstreamWatchTarget {
+        repo: "ashhart/HKV",
+        category: "inference_patterns",
+        reason: "MIT HorizonKV O(1)-VRAM attention via IEEE-754-sound DC-Box/QBox envelopes, Direct-IO NVMe L4 int8 paging, and sub-second 1M cold-resume sessions",
+    },
 ];
 
 pub(crate) fn is_apache2_compatible_spdx(spdx: &str) -> bool {
@@ -796,6 +801,12 @@ mod upstream_status_tests {
             .find(|t| t.repo == "cglab-public/warpgrid")
             .expect("cglab-public/warpgrid must be in UPSTREAM_WATCHLIST");
         assert_eq!(wg.category, "inference_engine");
+
+        let hkv = UPSTREAM_WATCHLIST
+            .iter()
+            .find(|t| t.repo == "ashhart/HKV")
+            .expect("ashhart/HKV must be in UPSTREAM_WATCHLIST");
+        assert_eq!(hkv.category, "inference_patterns");
 
         let tag_headers = "HTTP/1.1 302 Found\r\nLocation: https://github.com/joshuaswarren/neuralsplice/releases/tag/v1.1.0\r\n";
         assert_eq!(

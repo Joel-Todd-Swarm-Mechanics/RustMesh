@@ -664,3 +664,100 @@ async fn v320_strata_cleanroom_swallowed_thinking_rescue_modelscope_and_connect_
     let _ = std::fs::remove_dir_all(&tmp_outside);
 }
 
+#[tokio::test]
+async fn v250_horizon_kv_status_plan_live_direct_io_bench_delete_and_ws_stream_work() {
+    use futures_util::StreamExt;
+    let (addr, client) = spawn_test_daemon().await;
+
+    // 1. Live HorizonKV status
+    let st_val: Value = client
+        .get(format!("http://{addr}/v1/rustmesh/horizon-kv/status"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(st_val["ok"], json!(true));
+    assert_eq!(st_val["enabled"], json!(true));
+    assert_eq!(st_val["accelerator"]["cuda_ptx_embedded"], json!(true));
+    assert_eq!(st_val["accelerator"]["metal_msl_embedded"], json!(true));
+
+    // 2. Analytical 1M context VRAM/NVMe planner
+    let plan_val: Value = client
+        .post(format!("http://{addr}/v1/rustmesh/horizon-kv/plan"))
+        .json(&json!({
+            "context_tokens": 1_048_576,
+            "full_attn_layers": 10,
+            "kv_heads": 4,
+            "head_dim": 128,
+            "hot_ring_tokens": 512,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(plan_val["ok"], json!(true));
+    assert!(plan_val["plan"]["vram_compression_ratio_x"].as_f64().unwrap() > 300.0);
+    assert_eq!(plan_val["plan"]["persistent_host_l4_ram_bytes"], json!(0));
+
+    // 3. Live Direct-IO NVMe + CUDA PTX / SIMD recall + cold-resume benchmark
+    let sid = format!("daemon-hkv-test-{}", Uuid::new_v4().simple());
+    let bench_val: Value = client
+        .post(format!("http://{addr}/v1/rustmesh/horizon-kv/bench"))
+        .json(&json!({
+            "session_id": sid,
+            "tokens": 2048,
+            "head_dim": 128,
+            "block_size": 16,
+            "needles": 6,
+            "direct_io": true,
+            "prefer_gpu": true,
+            "keep_session": true,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(bench_val["ok"], json!(true));
+    assert_eq!(bench_val["receipt"]["needles_recalled"], json!(6));
+    assert_eq!(bench_val["receipt"]["soundness_violations"], json!(0));
+
+    // 4. WebSocket snapshot automatically streams live `horizon_kv` telemetry
+    let ws_url = format!("ws://{addr}/v1/rustmesh/ws?scope=studio");
+    let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+    let frame = ws.next().await.unwrap().unwrap().into_text().unwrap();
+    let parsed: Value = serde_json::from_str(&frame).unwrap();
+    assert_eq!(parsed["horizon_kv"]["ok"], json!(true));
+    let _ = ws.close(None).await;
+
+    // 5. Reject path traversal & cleanly delete persisted session
+    let bad_del: Value = client
+        .post(format!("http://{addr}/v1/rustmesh/horizon-kv/sessions/delete"))
+        .json(&json!({ "session_id": "../escape" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(bad_del["ok"], json!(false));
+
+    let good_del: Value = client
+        .post(format!("http://{addr}/v1/rustmesh/horizon-kv/sessions/delete"))
+        .json(&json!({ "session_id": sid }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(good_del["ok"], json!(true));
+    assert_eq!(good_del["deleted"], json!(true));
+}
+
+

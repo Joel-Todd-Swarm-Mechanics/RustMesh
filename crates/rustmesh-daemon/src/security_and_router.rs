@@ -941,6 +941,7 @@ pub(crate) async fn health_handler(
             "routellm_thompson_cascade": true,
             "managed_worker_5min_idle_supervisor": true,
             "real_os_process_supervisor": true,
+            "horizon_kv_o1_vram_direct_io_l4": true,
         },
         "quixicore_host_kernel_tuple": select_quixicore_hardware_kernel_tuple(&tel.gpu_device_name),
         "community_gpu_accel_profile": recommend_community_gpu_hacks(&tel.gpu_device_name, std::env::consts::OS, false, false),
@@ -1017,6 +1018,27 @@ pub(crate) fn build_router(state: DaemonState) -> Router {
         .route("/v1/rustmesh/kv/autotune", post(kv_autotune_handler))
         .route("/v1/rustmesh/yield", get(v2_features::yield_status_handler).post(v2_features::yield_toggle_handler))
         .route("/v1/rustmesh/kv/slots", get(v2_features::sticky_kv_slots_handler))
+        .route("/v1/rustmesh/horizon-kv/status", get(horizon_kv_status_handler))
+        .route("/v1/rustmesh/horizon-kv/plan", post(horizon_kv_plan_handler))
+        .route("/v1/rustmesh/horizon-kv/bench", post(horizon_kv_bench_handler))
+        .route(
+            "/v1/rustmesh/horizon-kv/turboquant-bench",
+            post(horizon_kv_turboquant_bench_handler),
+        )
+        .route(
+            "/v1/rustmesh/horizon-kv/sessions/delete",
+            post(horizon_kv_session_delete_handler),
+        )
+        .route("/v1/rustmesh/kv-sessions", get(kv_sessions_list_handler))
+        .route("/v1/rustmesh/kv-sessions/save", post(kv_sessions_save_handler))
+        .route(
+            "/v1/rustmesh/kv-sessions/restore",
+            post(kv_sessions_restore_handler),
+        )
+        .route(
+            "/v1/rustmesh/kv-sessions/delete",
+            post(kv_sessions_delete_handler),
+        )
         .route("/v1/rustmesh/betelgeuse/plan", post(v2_features::betelgeuse_plan_handler))
         .route("/v1/rustmesh/strata/plan", post(v2_features::strata_plan_handler))
         .route("/v1/rustmesh/connect", get(v2_features::agent_connect_handler))
@@ -1039,6 +1061,7 @@ pub(crate) fn build_router(state: DaemonState) -> Router {
         .route("/v1/rustmesh/peers/stop", post(peers_remote_stop_handler))
         .route("/v1/rustmesh/leases", get(list_leases_handler))
         .route("/v1/rustmesh/engines", get(engines_discovery_handler))
+        .route("/v1/rustmesh/engines/mlx-readiness", get(mlx_readiness_handler))
         .route(
             "/v1/rustmesh/engines/bootstrap",
             get(engines_bootstrap_status_handler).post(engines_bootstrap_trigger_handler),
@@ -1069,6 +1092,10 @@ pub(crate) fn build_router(state: DaemonState) -> Router {
             "/v1/rustmesh/workers/spec-gate",
             get(workers_spec_gate_get_handler).post(workers_spec_gate_post_handler),
         )
+        .route(
+            "/v1/rustmesh/speculative/candidates",
+            get(speculative_candidates_handler),
+        )
         .route("/v1/rustmesh/gpu-hacks", get(gpu_hacks_handler))
         .route("/v1/rustmesh/hardware/matrix", get(hardware_api::hardware_matrix_handler))
         .route("/v1/rustmesh/hardware/auto-tune", get(hardware_api::hardware_auto_tune_handler))
@@ -1086,6 +1113,11 @@ pub(crate) fn build_router(state: DaemonState) -> Router {
         )
         .route("/join/{code}", get(mesh_join_bootstrap_handler))
         .route("/v1/rustmesh/mesh/peers", get(mesh_peers_handler))
+        .route("/v1/rustmesh/mesh/multipath", get(mesh_multipath_handler))
+        .route(
+            "/v1/rustmesh/mesh/compressed-rpc/bench",
+            post(compressed_rpc_bench_handler),
+        )
         .route("/v1/rustmesh/mesh/connect-peer", post(mesh_connect_peer_handler))
         .route("/v1/rustmesh/mesh/outbound-peers", get(mesh_outbound_peers_list_handler))
         .route(

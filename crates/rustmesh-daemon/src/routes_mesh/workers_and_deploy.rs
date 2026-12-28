@@ -1966,117 +1966,167 @@ pub(crate) async fn spawn_managed_worker(
             ));
         }
     }
-    let spawn_sup = Arc::clone(&st.supervisor);
-    let req_for_spawn = req.clone();
-    let spawn_result = tokio::task::spawn_blocking(move || {
-        RealProcessSupervisor::spawn_worker_lock_minimized(
-            &spawn_sup,
-            &req_for_spawn,
-            effective_free_mib,
-        )
-    })
-    .await
-    .unwrap_or_else(|e| Err(format!("spawn_blocking join error: {e}")));
+    // Bounded transient loopback-RPC recovery: if a co-tenant workstation spike briefly exhausts
+    // Windows ephemeral TCP ports (`WSAEADDRINUSE` / `10048`) causing `llama-server --rpc` to fail
+    // connecting to our own healthy `127.0.0.1:<rpc_port>` tunnel within seconds of launch, retry
+    // cleanly up to 2 times with progressive cooldown before returning HTTP 502.
+    let mut attempt = 0u8;
+    let max_rpc_transient_retries: u8 =
+        if wait_ready && RealEngineKind::from_str_lossy(&req.engine) == RealEngineKind::LlamaServerRpc {
+            4
+        } else {
+            0
+        };
+    let (summary, launch, instance) = loop {
+        let spawn_sup = Arc::clone(&st.supervisor);
+        let req_for_spawn = req.clone();
+        let spawn_result = tokio::task::spawn_blocking(move || {
+            RealProcessSupervisor::spawn_worker_lock_minimized(
+                &spawn_sup,
+                &req_for_spawn,
+                effective_free_mib,
+            )
+        })
+        .await
+        .unwrap_or_else(|e| Err(format!("spawn_blocking join error: {e}")));
 
-    let (mut summary, launch, pending_guard) = match spawn_result {
-        Ok(res) => res,
-        Err(err) => {
-            let status = if err.starts_with("VRAM_SAFETY_BLOCK") {
-                StatusCode::INSUFFICIENT_STORAGE
-            } else if err.starts_with("RPC_PEER_BUSY") || err.starts_with("HUB_GPU_BUSY") {
-                StatusCode::CONFLICT
-            } else if err.starts_with("RPC_PEER_UNREACHABLE") {
-                StatusCode::BAD_GATEWAY
-            } else {
-                StatusCode::BAD_REQUEST
-            };
-            return Err((
-                status,
-                Json(json!({
-                    "ok": false,
-                    "error": err,
-                    "live_free_vram_mib": free_mib,
-                })),
-            ));
-        }
-    };
-
-    let instance = pending_guard.instance();
-
-    if wait_ready {
-        let ready_res = pending_guard.wait(&st.http_client, ready_timeout).await;
-
-        match ready_res {
-            Ok(()) => {
-                if !pending_guard.mark_ready_and_disarm(None) {
-                    return Err((
-                        StatusCode::CONFLICT,
-                        Json(
-                            json!({"ok": false, "error": "Worker exited or was replaced during startup."}),
-                        ),
-                    ));
-                }
-                summary.ready = true;
-            }
+        let (mut summary, launch, pending_guard) = match spawn_result {
+            Ok(res) => res,
             Err(err) => {
-                // `pending_guard` drops right here and stops the worker automatically!
-                drop(pending_guard);
+                if attempt < max_rpc_transient_retries
+                    && err.starts_with("RPC_PEER_UNREACHABLE")
+                    && (err.contains("os error 10048")
+                        || err.contains("AddrInUse")
+                        || err.contains("ephemeral"))
+                {
+                    attempt += 1;
+                    let wait_s = 5u64 * u64::from(attempt);
+                    rustmesh_core::record_flight_event(
+                        "supervisor",
+                        "rpc_loopback_ephemeral_retry",
+                        "warn",
+                        json!({ "attempt": attempt, "cooldown_s": wait_s, "reason": err }),
+                    );
+                    tokio::time::sleep(Duration::from_secs(wait_s)).await;
+                    continue;
+                }
+                let status = if err.starts_with("VRAM_SAFETY_BLOCK") {
+                    StatusCode::INSUFFICIENT_STORAGE
+                } else if err.starts_with("RPC_PEER_BUSY") || err.starts_with("HUB_GPU_BUSY") {
+                    StatusCode::CONFLICT
+                } else if err.starts_with("RPC_PEER_UNREACHABLE") {
+                    StatusCode::BAD_GATEWAY
+                } else {
+                    StatusCode::BAD_REQUEST
+                };
                 return Err((
-                    StatusCode::BAD_GATEWAY,
+                    status,
                     Json(json!({
                         "ok": false,
                         "error": err,
-                        "worker_id": summary.worker_id,
-                        "port": summary.port,
-                        "engine": summary.engine,
-                        "verification": {
-                            "verified": false,
-                            "state": "failed_postcondition",
-                            "method": "loopback_http_health_and_process_alive",
-                            "verified_at_epoch_ms": now_epoch_ms(),
-                        },
+                        "live_free_vram_mib": free_mib,
                     })),
                 ));
             }
-        }
-    } else {
-        // Asynchronous readiness probe (`wait_ready: false`): move `pending_guard` into a background
-        // task so the worker becomes `ready: true` once `/health` responds, or stops cleanly on timeout!
-        let bg_client = st.http_client.clone();
-        let bg_ws = st.ws_notify.clone();
-        let bg_wid = summary.worker_id.clone();
-        let bg_port = summary.port;
-        let bg_st_for_gate = st.clone();
-        let bg_req_for_gate = req.clone();
-        let bg_launch_for_gate = launch.clone();
-        let bg_gpu_for_gate = effective_gate_gpu.clone();
-        let bg_free_for_gate = effective_free_mib;
-        let bg_build_for_gate = hub_llama_build;
-        tokio::spawn(async move {
-            // Release a failed launch before publishing the new worker list.
-            let confirmed = match pending_guard.wait(&bg_client, ready_timeout).await {
-                Ok(()) => pending_guard.mark_ready_and_disarm(None),
-                Err(_) => {
-                    drop(pending_guard);
-                    false
+        };
+
+        let instance = pending_guard.instance();
+
+        if wait_ready {
+            let ready_res = pending_guard.wait(&st.http_client, ready_timeout).await;
+
+            match ready_res {
+                Ok(()) => {
+                    if !pending_guard.mark_ready_and_disarm(None) {
+                        return Err((
+                            StatusCode::CONFLICT,
+                            Json(
+                                json!({"ok": false, "error": "Worker exited or was replaced during startup."}),
+                            ),
+                        ));
+                    }
+                    summary.ready = true;
+                    break (summary, launch, instance);
                 }
-            };
-            if confirmed {
-                spawn_post_ready_speculative_micro_gate(
-                    &bg_st_for_gate,
-                    &bg_req_for_gate,
-                    &bg_launch_for_gate,
-                    &bg_wid,
-                    bg_port,
-                    instance,
-                    &bg_gpu_for_gate,
-                    bg_free_for_gate,
-                    bg_build_for_gate,
-                );
+                Err(err) => {
+                    // `pending_guard` drops right here and stops the worker automatically!
+                    drop(pending_guard);
+                    let is_transient_rpc_loopback = attempt < max_rpc_transient_retries
+                        && err.contains("Failed to connect to 127.0.0.1:");
+                    if is_transient_rpc_loopback {
+                        attempt += 1;
+                        let wait_s = 5u64 * u64::from(attempt);
+                        rustmesh_core::record_flight_event(
+                            "supervisor",
+                            "rpc_loopback_spawn_retry",
+                            "warn",
+                            json!({
+                                "worker_id": summary.worker_id,
+                                "attempt": attempt,
+                                "cooldown_s": wait_s,
+                            }),
+                        );
+                        tokio::time::sleep(Duration::from_secs(wait_s)).await;
+                        continue;
+                    }
+                    return Err((
+                        StatusCode::BAD_GATEWAY,
+                        Json(json!({
+                            "ok": false,
+                            "error": err,
+                            "worker_id": summary.worker_id,
+                            "port": summary.port,
+                            "engine": summary.engine,
+                            "verification": {
+                                "verified": false,
+                                "state": "failed_postcondition",
+                                "method": "loopback_http_health_and_process_alive",
+                                "verified_at_epoch_ms": now_epoch_ms(),
+                            },
+                        })),
+                    ));
+                }
             }
-            let _ = bg_ws.send(());
-        });
-    }
+        } else {
+            // Asynchronous readiness probe (`wait_ready: false`): move `pending_guard` into a background
+            // task so the worker becomes `ready: true` once `/health` responds, or stops cleanly on timeout!
+            let bg_client = st.http_client.clone();
+            let bg_ws = st.ws_notify.clone();
+            let bg_wid = summary.worker_id.clone();
+            let bg_port = summary.port;
+            let bg_st_for_gate = st.clone();
+            let bg_req_for_gate = req.clone();
+            let bg_launch_for_gate = launch.clone();
+            let bg_gpu_for_gate = effective_gate_gpu.clone();
+            let bg_free_for_gate = effective_free_mib;
+            let bg_build_for_gate = hub_llama_build;
+            tokio::spawn(async move {
+                // Release a failed launch before publishing the new worker list.
+                let confirmed = match pending_guard.wait(&bg_client, ready_timeout).await {
+                    Ok(()) => pending_guard.mark_ready_and_disarm(None),
+                    Err(_) => {
+                        drop(pending_guard);
+                        false
+                    }
+                };
+                if confirmed {
+                    spawn_post_ready_speculative_micro_gate(
+                        &bg_st_for_gate,
+                        &bg_req_for_gate,
+                        &bg_launch_for_gate,
+                        &bg_wid,
+                        bg_port,
+                        instance,
+                        &bg_gpu_for_gate,
+                        bg_free_for_gate,
+                        bg_build_for_gate,
+                    );
+                }
+                let _ = bg_ws.send(());
+            });
+            break (summary, launch, instance);
+        }
+    };
 
     {
         let mapped_backend = match launch.engine {

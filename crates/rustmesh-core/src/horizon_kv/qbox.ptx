@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: Apache-2.0
+// Warp-parallel HorizonKV Dual-Channel QBox & Double-Sided Interval QBox CUDA PTX kernels.
+// 32 lanes (one full warp) per Key-Box, 4 warps (128 threads) per CTA.
+// Zero 4D intermediate allocation, coalesced 32-byte int8 reads, IEEE-754 Higham margin.
+.version 8.0
+.target sm_75
+.address_size 64
+
+.visible .entry qbox_score_decode(
+    .param .u64 q_pos_ptr,
+    .param .u64 q_neg_ptr,
+    .param .u64 q_raw_ptr,
+    .param .u64 b_min_ptr,
+    .param .u64 b_max_ptr,
+    .param .u64 b_scale_ptr,
+    .param .u64 b_l2_env_ptr,
+    .param .u64 out_ub_ptr,
+    .param .u64 out_mid_ptr,
+    .param .f32 margin_coeff,
+    .param .u32 head_dim,
+    .param .u32 num_boxes
+) {
+    .reg .pred p_oob, p_loop, p_l0;
+    .reg .u32 tid, ctaid, warp, lane, box_idx, dim, nbox, d;
+    .reg .s32 s_lo, s_hi;
+    .reg .u64 r_qpos, r_qneg, r_qraw, r_bmin, r_bmax, r_bsc, r_benv, r_oub, r_omid;
+    .reg .u64 p_off, p_bmin_base, p_bmax_base, p_d, p_df, p_tmp;
+    .reg .f32 f_mc, acc_ub, acc_mid, f_qp, f_qn, f_qr, f_lo, f_hi, f_sum, f_shf, f_sc, f_env;
+
+    ld.param.u32 dim, [head_dim];
+    ld.param.u32 nbox, [num_boxes];
+
+    mov.u32 tid, %tid.x;
+    mov.u32 ctaid, %ctaid.x;
+    shr.u32 warp, tid, 5;
+    and.b32 lane, tid, 31;
+    mad.lo.u32 box_idx, ctaid, 4, warp;
+    setp.ge.u32 p_oob, box_idx, nbox;
+    @p_oob ret;
+
+    ld.param.u64 r_qpos, [q_pos_ptr];
+    ld.param.u64 r_qneg, [q_neg_ptr];
+    ld.param.u64 r_qraw, [q_raw_ptr];
+    ld.param.u64 r_bmin, [b_min_ptr];
+    ld.param.u64 r_bmax, [b_max_ptr];
+    ld.param.u64 r_bsc, [b_scale_ptr];
+    ld.param.u64 r_benv, [b_l2_env_ptr];
+    ld.param.u64 r_oub, [out_ub_ptr];
+    ld.param.u64 r_omid, [out_mid_ptr];
+    ld.param.f32 f_mc, [margin_coeff];
+
+    mul.wide.u32 p_off, box_idx, dim;
+    add.u64 p_bmin_base, r_bmin, p_off;
+    add.u64 p_bmax_base, r_bmax, p_off;
+
+    mov.f32 acc_ub, 0f00000000;
+    mov.f32 acc_mid, 0f00000000;
+    mov.u32 d, lane;
+    setp.lt.u32 p_loop, d, dim;
+    @!p_loop bra reduce_decode;
+
+loop_decode:
+    cvt.u64.u32 p_d, d;
+    shl.b64 p_df, p_d, 2;
+
+    add.u64 p_tmp, r_qpos, p_df;
+    ld.global.nc.f32 f_qp, [p_tmp];
+    add.u64 p_tmp, r_qneg, p_df;
+    ld.global.nc.f32 f_qn, [p_tmp];
+    add.u64 p_tmp, r_qraw, p_df;
+    ld.global.nc.f32 f_qr, [p_tmp];
+
+    add.u64 p_tmp, p_bmin_base, p_d;
+    ld.global.nc.s8 s_lo, [p_tmp];
+    add.u64 p_tmp, p_bmax_base, p_d;
+    ld.global.nc.s8 s_hi, [p_tmp];
+
+    cvt.rn.f32.s32 f_lo, s_lo;
+    cvt.rn.f32.s32 f_hi, s_hi;
+
+    fma.rn.f32 acc_ub, f_qp, f_hi, acc_ub;
+    fma.rn.f32 acc_ub, f_qn, f_lo, acc_ub;
+    add.rn.f32 f_sum, f_lo, f_hi;
+    fma.rn.f32 acc_mid, f_qr, f_sum, acc_mid;
+
+    add.u32 d, d, 32;
+    setp.lt.u32 p_loop, d, dim;
+    @p_loop bra loop_decode;
+
+reduce_decode:
+    shfl.sync.bfly.b32 f_shf, acc_ub, 16, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_ub, 8, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_ub, 4, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_ub, 2, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_ub, 1, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+
+    shfl.sync.bfly.b32 f_shf, acc_mid, 16, 31, 0xffffffff;
+    add.rn.f32 acc_mid, acc_mid, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_mid, 8, 31, 0xffffffff;
+    add.rn.f32 acc_mid, acc_mid, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_mid, 4, 31, 0xffffffff;
+    add.rn.f32 acc_mid, acc_mid, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_mid, 2, 31, 0xffffffff;
+    add.rn.f32 acc_mid, acc_mid, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_mid, 1, 31, 0xffffffff;
+    add.rn.f32 acc_mid, acc_mid, f_shf;
+
+    setp.eq.u32 p_l0, lane, 0;
+    @!p_l0 ret;
+
+    mad.wide.u32 p_tmp, box_idx, 4, r_bsc;
+    ld.global.nc.f32 f_sc, [p_tmp];
+    mad.wide.u32 p_tmp, box_idx, 4, r_benv;
+    ld.global.nc.f32 f_env, [p_tmp];
+
+    mul.rn.f32 acc_ub, acc_ub, f_sc;
+    fma.rn.f32 acc_ub, f_mc, f_env, acc_ub;
+    mul.rn.f32 acc_mid, acc_mid, f_sc;
+    mul.rn.f32 acc_mid, acc_mid, 0f3f000000;
+
+    mad.wide.u32 p_tmp, box_idx, 4, r_oub;
+    st.global.f32 [p_tmp], acc_ub;
+    mad.wide.u32 p_tmp, box_idx, 4, r_omid;
+    st.global.f32 [p_tmp], acc_mid;
+    ret;
+}
+
+.visible .entry qbox_score_prefill(
+    .param .u64 q_lo_ptr,
+    .param .u64 q_hi_ptr,
+    .param .u64 b_min_ptr,
+    .param .u64 b_max_ptr,
+    .param .u64 b_scale_ptr,
+    .param .u64 b_l2_env_ptr,
+    .param .u64 out_ub_ptr,
+    .param .f32 margin_coeff,
+    .param .u32 head_dim,
+    .param .u32 num_boxes
+) {
+    .reg .pred p_oob, p_loop, p_l0;
+    .reg .u32 tid, ctaid, warp, lane, box_idx, dim, nbox, d;
+    .reg .s32 s_lo, s_hi;
+    .reg .u64 r_qlo, r_qhi, r_bmin, r_bmax, r_bsc, r_benv, r_oub;
+    .reg .u64 p_off, p_bmin_base, p_bmax_base, p_d, p_df, p_tmp;
+    .reg .f32 f_mc, acc_ub, f_qlo, f_qhi, f_klo, f_khi, f_zero, f_shf, f_sc, f_env;
+    .reg .f32 qhp, qln, qlp, qhn, khp, kln, klp, khn;
+
+    ld.param.u32 dim, [head_dim];
+    ld.param.u32 nbox, [num_boxes];
+
+    mov.u32 tid, %tid.x;
+    mov.u32 ctaid, %ctaid.x;
+    shr.u32 warp, tid, 5;
+    and.b32 lane, tid, 31;
+    mad.lo.u32 box_idx, ctaid, 4, warp;
+    setp.ge.u32 p_oob, box_idx, nbox;
+    @p_oob ret;
+
+    ld.param.u64 r_qlo, [q_lo_ptr];
+    ld.param.u64 r_qhi, [q_hi_ptr];
+    ld.param.u64 r_bmin, [b_min_ptr];
+    ld.param.u64 r_bmax, [b_max_ptr];
+    ld.param.u64 r_bsc, [b_scale_ptr];
+    ld.param.u64 r_benv, [b_l2_env_ptr];
+    ld.param.u64 r_oub, [out_ub_ptr];
+    ld.param.f32 f_mc, [margin_coeff];
+
+    mul.wide.u32 p_off, box_idx, dim;
+    add.u64 p_bmin_base, r_bmin, p_off;
+    add.u64 p_bmax_base, r_bmax, p_off;
+
+    mov.f32 f_zero, 0f00000000;
+    mov.f32 acc_ub, 0f00000000;
+    mov.u32 d, lane;
+    setp.lt.u32 p_loop, d, dim;
+    @!p_loop bra reduce_prefill;
+
+loop_prefill:
+    cvt.u64.u32 p_d, d;
+    shl.b64 p_df, p_d, 2;
+
+    add.u64 p_tmp, r_qlo, p_df;
+    ld.global.nc.f32 f_qlo, [p_tmp];
+    add.u64 p_tmp, r_qhi, p_df;
+    ld.global.nc.f32 f_qhi, [p_tmp];
+
+    add.u64 p_tmp, p_bmin_base, p_d;
+    ld.global.nc.s8 s_lo, [p_tmp];
+    add.u64 p_tmp, p_bmax_base, p_d;
+    ld.global.nc.s8 s_hi, [p_tmp];
+
+    cvt.rn.f32.s32 f_klo, s_lo;
+    cvt.rn.f32.s32 f_khi, s_hi;
+
+    max.f32 qhp, f_qhi, f_zero;
+    min.f32 qln, f_qlo, f_zero;
+    max.f32 qlp, f_qlo, f_zero;
+    min.f32 qhn, f_qhi, f_zero;
+
+    max.f32 khp, f_khi, f_zero;
+    min.f32 kln, f_klo, f_zero;
+    max.f32 klp, f_klo, f_zero;
+    min.f32 khn, f_khi, f_zero;
+
+    fma.rn.f32 acc_ub, qhp, khp, acc_ub;
+    fma.rn.f32 acc_ub, qln, kln, acc_ub;
+    fma.rn.f32 acc_ub, qlp, khn, acc_ub;
+    fma.rn.f32 acc_ub, qhn, klp, acc_ub;
+
+    add.u32 d, d, 32;
+    setp.lt.u32 p_loop, d, dim;
+    @p_loop bra loop_prefill;
+
+reduce_prefill:
+    shfl.sync.bfly.b32 f_shf, acc_ub, 16, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_ub, 8, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_ub, 4, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_ub, 2, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_ub, 1, 31, 0xffffffff;
+    add.rn.f32 acc_ub, acc_ub, f_shf;
+
+    setp.eq.u32 p_l0, lane, 0;
+    @!p_l0 ret;
+
+    mad.wide.u32 p_tmp, box_idx, 4, r_bsc;
+    ld.global.nc.f32 f_sc, [p_tmp];
+    mad.wide.u32 p_tmp, box_idx, 4, r_benv;
+    ld.global.nc.f32 f_env, [p_tmp];
+
+    mul.rn.f32 acc_ub, acc_ub, f_sc;
+    fma.rn.f32 acc_ub, f_mc, f_env, acc_ub;
+
+    mad.wide.u32 p_tmp, box_idx, 4, r_oub;
+    st.global.f32 [p_tmp], acc_ub;
+    ret;
+}

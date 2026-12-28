@@ -416,4 +416,338 @@ impl RustMeshStudioApp {
             }
         });
     }
+
+    /// Real-time WebSocket-driven HorizonKV `O(1)`-VRAM & Direct-IO NVMe `L4` Cold-Resume card.
+    pub(crate) fn render_horizon_kv_card(&mut self, ui: &mut Ui, snap: &ClusterLiveSnapshot) {
+        ui.add_space(8.0);
+        accent_card(ui, BRAND_COPPER, |ui| {
+            let hkv = &snap.horizon_kv;
+            let backend = hkv
+                .pointer("/accelerator/backend")
+                .and_then(Value::as_str)
+                .unwrap_or("probing");
+            let dev_name = hkv
+                .pointer("/accelerator/device_name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let dio = hkv
+                .get("os_direct_io_mode")
+                .and_then(Value::as_str)
+                .unwrap_or("direct_io");
+            let sess_cnt = hkv.get("session_count").and_then(Value::as_u64).unwrap_or(0);
+            let kv_slot_cnt = hkv.get("kv_slot_sessions_count").and_then(Value::as_u64).unwrap_or(0);
+            let rpc_comp_on = hkv
+                .get("rpc_wire_compress_enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let nvme_mib = hkv.get("total_nvme_mib").and_then(Value::as_f64).unwrap_or(0.0);
+            let bench_busy = self.backend.is_path_in_flight("/v1/rustmesh/horizon-kv/bench");
+            let plan_busy = self.backend.is_path_in_flight("/v1/rustmesh/horizon-kv/plan");
+            let tq_busy = self
+                .backend
+                .is_path_in_flight("/v1/rustmesh/horizon-kv/turboquant-bench");
+            let rpc_bench_busy = self
+                .backend
+                .is_path_in_flight("/v1/rustmesh/mesh/compressed-rpc/bench");
+            let kv_save_busy = self.backend.is_path_in_flight("/v1/rustmesh/kv-sessions/save");
+            let kv_restore_busy = self
+                .backend
+                .is_path_in_flight("/v1/rustmesh/kv-sessions/restore");
+
+            section_title(
+                ui,
+                "HorizonKV O(1) NVMe L4 context",
+                "Keep active GPU KV flat while paging cold int8 KV blocks via OS Direct-IO with sub-second cold resume.",
+            );
+
+            ui.horizontal_wrapped(|ui| {
+                badge(
+                    ui,
+                    &format!("ACCEL: {}", backend.to_ascii_uppercase()),
+                    if backend.contains("cuda") || backend.contains("metal") {
+                        STATE_OK
+                    } else {
+                        TEXT_MUTED
+                    },
+                );
+                badge(ui, &format!("IO: {}", dio.to_ascii_uppercase()), TEXT_MUTED);
+                badge(
+                    ui,
+                    &format!("{sess_cnt} L4 · {kv_slot_cnt} slot session(s) · {nvme_mib:.1} MiB NVMe"),
+                    TEXT_MUTED,
+                );
+                badge(
+                    ui,
+                    if rpc_comp_on {
+                        "QUIC RPC WIRE-COMPRESS: ON"
+                    } else {
+                        "QUIC RPC WIRE-COMPRESS: OFF"
+                    },
+                    if rpc_comp_on { STATE_OK } else { TEXT_MUTED },
+                );
+                if !dev_name.is_empty() {
+                    ui.label(RichText::new(dev_name).color(TEXT_DIM).size(10.5));
+                }
+            });
+
+            ui.add_space(5.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Target context:").color(TEXT_MUTED).size(11.0));
+                for (toks, lbl) in [
+                    (65_536usize, "64K"),
+                    (262_144usize, "256K"),
+                    (524_288usize, "512K"),
+                    (1_048_576usize, "1M"),
+                ] {
+                    if ui.selectable_label(self.hkv_context_tokens == toks, lbl).clicked() {
+                        self.hkv_context_tokens = toks;
+                    }
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new("Hot ring:").color(TEXT_MUTED).size(11.0));
+                ui.add(
+                    egui::DragValue::new(&mut self.hkv_hot_ring_tokens)
+                        .range(128..=8_192)
+                        .speed(64)
+                        .suffix(" tok"),
+                );
+                ui.add_space(8.0);
+                ui.label(RichText::new("Verify size:").color(TEXT_MUTED).size(11.0));
+                for (toks, lbl) in [(16_384usize, "16K"), (65_536usize, "64K"), (262_144usize, "256K")] {
+                    if ui.selectable_label(self.hkv_bench_tokens == toks, lbl).clicked() {
+                        self.hkv_bench_tokens = toks;
+                    }
+                }
+                ui.checkbox(&mut self.hkv_direct_io, "Direct-IO");
+                ui.checkbox(&mut self.hkv_prefer_gpu, "GPU QBox");
+            });
+
+            ui.add_space(5.0);
+            let selected_mdl = self.local_load_model_path.trim().to_string();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        snap.online && !plan_busy,
+                        egui::Button::new(if plan_busy {
+                            "Planning..."
+                        } else {
+                            "Plan HorizonKV VRAM savings"
+                        }),
+                    )
+                    .clicked()
+                {
+                    let mut body = json!({
+                        "context_tokens": self.hkv_context_tokens,
+                        "hot_ring_tokens": self.hkv_hot_ring_tokens,
+                    });
+                    if !selected_mdl.is_empty() {
+                        if let Some(obj) = body.as_object_mut() {
+                            obj.insert("model_id".into(), json!(selected_mdl));
+                        }
+                    }
+                    self.backend.dispatch(StudioAction::PostJson {
+                        label: "HorizonKV O(1) Memory Plan".into(),
+                        path: "/v1/rustmesh/horizon-kv/plan".into(),
+                        body,
+                        headers: vec![],
+                    });
+                }
+
+                if ui
+                    .add_enabled(
+                        snap.online && !bench_busy,
+                        egui::Button::new(if bench_busy {
+                            "Verifying L4 & QBox..."
+                        } else {
+                            "Run live L4 & QBox verify"
+                        }),
+                    )
+                    .clicked()
+                {
+                    let body = json!({
+                        "tokens": self.hkv_bench_tokens,
+                        "direct_io": self.hkv_direct_io,
+                        "prefer_gpu": self.hkv_prefer_gpu,
+                        "keep_session": true,
+                    });
+                    self.backend.dispatch(StudioAction::PostJson {
+                        label: "HorizonKV Live L4 Verification".into(),
+                        path: "/v1/rustmesh/horizon-kv/bench".into(),
+                        body,
+                        headers: vec![],
+                    });
+                }
+
+                if ui
+                    .add_enabled(
+                        snap.online && !tq_busy,
+                        egui::Button::new(if tq_busy {
+                            "Benchmarking TurboQuant..."
+                        } else {
+                            "Run TurboQuant 3/4-bit KV bench"
+                        }),
+                    )
+                    .clicked()
+                {
+                    self.backend.dispatch(StudioAction::PostJson {
+                        label: "TurboQuant 3/4-Bit PolarQuant + QJL Bench".into(),
+                        path: "/v1/rustmesh/horizon-kv/turboquant-bench".into(),
+                        body: json!({ "tokens": 4096, "head_dim": 128 }),
+                        headers: vec![],
+                    });
+                }
+
+                if ui
+                    .add_enabled(
+                        snap.online && !rpc_bench_busy,
+                        egui::Button::new(if rpc_bench_busy {
+                            "Benchmarking QUIC RPC..."
+                        } else {
+                            "Verify compressed QUIC RPC"
+                        }),
+                    )
+                    .clicked()
+                {
+                    self.backend.dispatch(StudioAction::PostJson {
+                        label: "Compressed QUIC RPC Wire Codec Bench".into(),
+                        path: "/v1/rustmesh/mesh/compressed-rpc/bench".into(),
+                        body: json!({ "tensor_kib": 512 }),
+                        headers: vec![],
+                    });
+                }
+
+                if ui
+                    .add_enabled(
+                        snap.online && !kv_save_busy,
+                        egui::Button::new(if kv_save_busy {
+                            "Saving KV slot..."
+                        } else {
+                            "Snapshot active KV session"
+                        }),
+                    )
+                    .clicked()
+                {
+                    self.backend.dispatch(StudioAction::PostJson {
+                        label: "Save Multi-Turn KV Session".into(),
+                        path: "/v1/rustmesh/kv-sessions/save".into(),
+                        body: json!({ "session_id": "studio-active-slot", "slot_id": 0 }),
+                        headers: vec![],
+                    });
+                }
+
+                if ui
+                    .add_enabled(
+                        snap.online && !kv_restore_busy && kv_slot_cnt > 0,
+                        egui::Button::new(if kv_restore_busy {
+                            "Restoring KV slot..."
+                        } else {
+                            "Cold-resume KV session"
+                        }),
+                    )
+                    .clicked()
+                {
+                    self.backend.dispatch(StudioAction::PostJson {
+                        label: "Cold-Resume Multi-Turn KV Session".into(),
+                        path: "/v1/rustmesh/kv-sessions/restore".into(),
+                        body: json!({ "session_id": "studio-active-slot", "slot_id": 0 }),
+                        headers: vec![],
+                    });
+                }
+            });
+
+            if let Some(plan) = hkv.get("last_plan").filter(|v| v.is_object()) {
+                ui.add_space(6.0);
+                let stock_gib = plan.get("stock_full_kv_gib").and_then(Value::as_f64).unwrap_or(0.0);
+                let active_mib = plan
+                    .get("horizon_total_active_gpu_kv_mib")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let ratio_x = plan
+                    .get("vram_compression_ratio_x")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0);
+                let nvme_gib = plan
+                    .get("nvme_l4_archive_gib")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let reload_ms = plan
+                    .get("estimated_cold_resume_ms")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let rationale = plan.get("rationale").and_then(Value::as_str).unwrap_or("");
+                Frame::new()
+                    .fill(BG_SURFACE)
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(9))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            badge(ui, &format!("Stock: {stock_gib:.2} GiB"), TEXT_MUTED);
+                            badge(ui, &format!("HorizonKV GPU: {active_mib:.1} MiB ({ratio_x:.0}x smaller)"), STATE_OK);
+                            badge(ui, &format!("NVMe L4: {nvme_gib:.2} GiB · ~{reload_ms:.0} ms resume"), TEXT_MUTED);
+                        });
+                        if !rationale.is_empty() {
+                            ui.add_space(3.0);
+                            ui.add(egui::Label::new(RichText::new(rationale).color(TEXT_MUTED).size(11.0)).wrap());
+                        }
+                    });
+            }
+
+            if let Some(rec) = hkv.get("last_bench").filter(|v| v.is_object()) {
+                ui.add_space(6.0);
+                let ok = rec.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                let toks = rec.get("tokens_archived").and_then(Value::as_u64).unwrap_or(0);
+                let recall = rec.get("recall_pct").and_then(Value::as_f64).unwrap_or(0.0);
+                let viol = rec.get("soundness_violations").and_then(Value::as_u64).unwrap_or(0);
+                let qbox_us = rec.get("avg_qbox_score_us").and_then(Value::as_f64).unwrap_or(0.0);
+                let resume_ms = rec.get("cold_resume_ms").and_then(Value::as_f64).unwrap_or(0.0);
+                let mb_s = rec.get("archive_write_mb_s").and_then(Value::as_f64).unwrap_or(0.0);
+                Frame::new()
+                    .fill(BG_SURFACE)
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(9))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            badge(
+                                ui,
+                                if ok { "L4 VERIFY PASS" } else { "L4 VERIFY FAIL" },
+                                if ok { STATE_OK } else { BRAND_AMBER },
+                            );
+                            badge(ui, &format!("{toks} tok · {recall:.1}% recall · {viol} violations"), TEXT_PRIMARY);
+                            badge(ui, &format!("QBox {qbox_us:.1} us · Resume {resume_ms:.1} ms · Write {mb_s:.0} MB/s"), TEXT_MUTED);
+                        });
+                    });
+            }
+
+            if let Some(sessions) = hkv.get("sessions").and_then(Value::as_array) {
+                if !sessions.is_empty() {
+                    ui.add_space(6.0);
+                    for s in sessions.iter().take(5) {
+                        let sid = s.get("session_id").and_then(Value::as_str).unwrap_or("");
+                        let toks = s.get("total_tokens").and_then(Value::as_u64).unwrap_or(0);
+                        let blk_b = s.get("blk_bytes").and_then(Value::as_u64).unwrap_or(0);
+                        let box_b = s.get("box_bytes").and_then(Value::as_u64).unwrap_or(0);
+                        let mib = (blk_b + box_b) as f64 / (1024.0 * 1024.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("{sid}  ·  {toks} tok  ·  {mib:.2} MiB NVMe"))
+                                    .monospace()
+                                    .color(TEXT_MUTED)
+                                    .size(10.5),
+                            );
+                            if !sid.is_empty() && ui.small_button("Delete").clicked() {
+                                self.backend.dispatch(StudioAction::PostJson {
+                                    label: format!("Delete HorizonKV session {sid}"),
+                                    path: "/v1/rustmesh/horizon-kv/sessions/delete".into(),
+                                    body: json!({ "session_id": sid }),
+                                    headers: vec![],
+                                });
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
 }

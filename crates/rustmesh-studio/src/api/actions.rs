@@ -283,6 +283,7 @@ fn select_action_timeout(path: &str) -> Duration {
             | "/v1/rustmesh/fleet/update"
             | "/v1/rustmesh/mesh/connect-peer"
             | "/v1/rustmesh/app/updates/stage"
+            | "/v1/rustmesh/horizon-kv/bench"
     ) {
         Duration::from_secs(900)
     } else {
@@ -398,6 +399,30 @@ pub(super) async fn execute_post_action(
             {
                 if let Ok(mut guard) = snap_c.lock() {
                     Arc::make_mut(&mut *guard).moe_plan = val.clone();
+                }
+            } else if path == "/v1/rustmesh/horizon-kv/plan" && ok_flag {
+                if let Some(plan_val) = val.get("plan").cloned() {
+                    if let Ok(mut guard) = snap_c.lock() {
+                        let s = Arc::make_mut(&mut *guard);
+                        if !s.horizon_kv.is_object() {
+                            s.horizon_kv = json!({});
+                        }
+                        if let Some(obj) = s.horizon_kv.as_object_mut() {
+                            obj.insert("last_plan".into(), plan_val);
+                        }
+                    }
+                }
+            } else if path == "/v1/rustmesh/horizon-kv/bench" && ok_flag {
+                if let Some(rec_val) = val.get("receipt").cloned() {
+                    if let Ok(mut guard) = snap_c.lock() {
+                        let s = Arc::make_mut(&mut *guard);
+                        if !s.horizon_kv.is_object() {
+                            s.horizon_kv = json!({});
+                        }
+                        if let Some(obj) = s.horizon_kv.as_object_mut() {
+                            obj.insert("last_bench".into(), rec_val);
+                        }
+                    }
                 }
             } else if path == "/v1/rustmesh/mesh/pair-code" && ok_flag {
                 if let Ok(mut guard) = snap_c.lock() {
@@ -810,6 +835,9 @@ pub(super) fn apply_fresh_ws_snapshot(
         }
         if let Some(v) = msg.get("sticky_kv") {
             s.sticky_kv = v.clone();
+        }
+        if let Some(v) = msg.get("horizon_kv") {
+            s.horizon_kv = v.clone();
         }
         if let Some(v) = msg.get("hardware_matrix") {
             s.hardware_matrix = v.clone();

@@ -20,7 +20,7 @@ fn pair(grid: &[u32], x: usize, y: usize) -> u64 {
 #[inline]
 pub(super) fn block(kind: Grid, bytes: &[u8], data: &mut [f32; 256]) {
     let base = half(bytes, 0);
-    for (i, dst) in data.chunks_exact_mut(8).enumerate() {
+    for (i, dst) in data.as_chunks_mut::<8>().0.iter_mut().enumerate() {
         let group = i / 4;
         let lane = i % 4;
         let two_scale = |offset: usize| ((bytes[offset + group] >> ((lane / 2) * 4)) & 15) as f32;

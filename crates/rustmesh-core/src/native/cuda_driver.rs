@@ -43,7 +43,8 @@ macro_rules! symbols {
                         "nvcuda.dll", 0x800 // LOAD_LIBRARY_SEARCH_SYSTEM32
                     ).map(Library::from);
                     #[cfg(not(windows))]
-                    let library = Library::new("libcuda.so.1");
+                    let library = Library::new("libcuda.so.1")
+                        .or_else(|_| Library::new("/usr/lib/wsl/lib/libcuda.so.1"));
                     let library = library.map_err(|e|format!("CUDA driver unavailable: {e}"))?;
                     Ok(Self {
                         $($field: *library.get(concat!($name,"\0").as_bytes())

@@ -216,6 +216,8 @@ use super::*;
             ("NVIDIA Tesla V100-SXM2-16GB", 16_384, "linux"),
             ("Tesla T4", 15_360, "linux"),
             ("Tesla P4", 7_680, "linux"),
+            ("Apple M4", 16_384, "macos"),
+            ("Apple M6", 16_384, "macos"),
         ] {
             let pack = synthesize_accelerator_tuning(gpu, vram, os);
             assert_eq!(pack.verification_status, "LIVE_VERIFIED", "Expected LIVE_VERIFIED for {gpu} ({os})");

@@ -332,6 +332,7 @@ async fn handle_hub_peer_stream(
                         quic_congestion_events: 0,
                         quic_sent_bytes: 0,
                         quic_recv_bytes: 0,
+                        rpc_compression: Default::default(),
                         active_requests: prior.map_or(0, |p| p.active_requests),
                         connected_at_epoch_s: prior.map_or(now, |p| p.connected_at_epoch_s),
                         last_heartbeat_epoch_s: now,

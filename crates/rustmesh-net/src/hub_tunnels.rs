@@ -404,83 +404,140 @@ pub(crate) fn spawn_hub_loopback_tunnel(
                 let handshake_timeout =
                     Duration::from_secs_f64((10.0 + peer_rtt_ms * 0.12).clamp(10.0, 45.0));
 
-                let (mut q_send, mut q_recv) =
-                    match tokio::time::timeout(handshake_timeout, peer_conn.open_bi()).await {
-                        Ok(Ok(s)) => s,
-                        Ok(Err(e)) => {
-                            report(Some(format!("open_bi_failed:{e}")));
-                            return;
+                let prefer_compressed_rpc = !is_openai_http
+                    && std::env::var("RUSTMESH_RPC_WIRE_COMPRESS").as_deref() != Ok("0");
+                let selected_codec = crate::compressed_rpc::RpcWireCodec::AdaptiveByteShuffleLz4;
+
+                let open_tunnel_stream = |use_compressed: bool| {
+                    let conn_c = peer_conn.clone();
+                    async move {
+                        let (mut q_send, mut q_recv) =
+                            match tokio::time::timeout(handshake_timeout, conn_c.open_bi()).await {
+                                Ok(Ok(s)) => s,
+                                Ok(Err(e)) => return Err((false, format!("open_bi_failed:{e}"))),
+                                Err(_) => return Err((false, "open_bi_timeout".to_string())),
+                            };
+                        let hdr = if is_openai_http {
+                            MeshStreamHeader::OpenOpenAiTunnel { target_local_port }
+                        } else if use_compressed {
+                            MeshStreamHeader::OpenCompressedRpcTunnel {
+                                target_local_port,
+                                codec: selected_codec,
+                            }
+                        } else {
+                            MeshStreamHeader::OpenRpcTunnel { target_local_port }
+                        };
+                        if let Err(e) =
+                            tokio::time::timeout(handshake_timeout, write_frame(&mut q_send, &hdr))
+                                .await
+                                .map_err(|_| "timeout".to_string())
+                                .and_then(|r| r)
+                        {
+                            return Err((false, format!("write_hdr_failed:{e}")));
                         }
-                        Err(_) => {
-                            report(Some("open_bi_timeout".to_string()));
-                            return;
+                        let reply: MeshStreamReply =
+                            match tokio::time::timeout(handshake_timeout, read_frame(&mut q_recv)).await {
+                                Ok(Ok(r)) => r,
+                                Ok(Err(e)) => {
+                                    // Older v2.5.x peers drop unknown JSON enum tags with read EOF/err
+                                    return Err((use_compressed, format!("read_ready_failed:{e}")));
+                                }
+                                Err(_) => return Err((false, "read_ready_timeout".to_string())),
+                            };
+                        match reply {
+                            MeshStreamReply::TunnelReady { ok: true, .. } => {
+                                Ok((q_send, q_recv, use_compressed))
+                            }
+                            MeshStreamReply::TunnelReady { ok: false, error } => {
+                                let msg = error.unwrap_or_else(|| "tunnel_refused".to_string());
+                                let can_fallback = use_compressed && msg.contains("unsupported");
+                                Err((can_fallback, msg))
+                            }
+                            MeshStreamReply::Error { message } => {
+                                Err((use_compressed, message))
+                            }
+                            other => Err((false, format!("unexpected_tunnel_reply:{other:?}"))),
                         }
-                    };
-                let hdr = if is_openai_http {
-                    MeshStreamHeader::OpenOpenAiTunnel { target_local_port }
-                } else {
-                    MeshStreamHeader::OpenRpcTunnel { target_local_port }
+                    }
                 };
-                if let Err(e) =
-                    tokio::time::timeout(handshake_timeout, write_frame(&mut q_send, &hdr))
-                        .await
-                        .map_err(|_| "timeout".to_string())
-                        .and_then(|r| r)
-                {
-                    report(Some(format!("write_hdr_failed:{e}")));
-                    return;
-                }
-                let reply: MeshStreamReply =
-                    match tokio::time::timeout(handshake_timeout, read_frame(&mut q_recv)).await {
-                        Ok(Ok(r)) => r,
-                        Ok(Err(e)) => {
-                            report(Some(format!("read_ready_failed:{e}")));
-                            return;
+
+                let (mut q_send, mut q_recv, compressed_active) =
+                    match open_tunnel_stream(prefer_compressed_rpc).await {
+                        Ok(ok) => {
+                            report(None);
+                            ok
                         }
-                        Err(_) => {
-                            report(Some("read_ready_timeout".to_string()));
+                        Err((true, _fallback_reason)) => match open_tunnel_stream(false).await {
+                            Ok(ok) => {
+                                report(None);
+                                ok
+                            }
+                            Err((_, err)) => {
+                                report(Some(err));
+                                return;
+                            }
+                        },
+                        Err((false, err)) => {
+                            report(Some(err));
                             return;
                         }
                     };
-                match reply {
-                    MeshStreamReply::TunnelReady { ok: true, .. } => {
-                        report(None);
-                    }
-                    MeshStreamReply::TunnelReady { ok: false, error } => {
-                        report(Some(error.unwrap_or_else(|| "tunnel_refused".to_string())));
-                        return;
-                    }
-                    other => {
-                        report(Some(format!("unexpected_tunnel_reply:{other:?}")));
-                        return;
-                    }
-                }
-                let Some(counters) = reg_c.with_current_peer(&nid_c, &peer_conn, |rec| {
-                    rec.quic_meter.tunnel_counters()
-                }) else { return };
+                let Some((counters, comp_counters)) =
+                    reg_c.with_current_peer(&nid_c, &peer_conn, |rec| {
+                        (
+                            rec.quic_meter.tunnel_counters(),
+                            rec.quic_meter.rpc_compression_counters(),
+                        )
+                    })
+                else {
+                    return;
+                };
                 let last_activity_ms = Arc::new(AtomicU64::new(now_activity_ms()));
                 let mut stop_recv = false;
                 let mut reset_send = false;
                 {
                     let (mut tcp_r, mut tcp_w) = tcp.split();
                     let c2s = async {
-                        relay_metered(
-                            &mut tcp_r,
-                            &mut q_send,
-                            Arc::clone(&last_activity_ms),
-                            Some(&counters[0]),
-                        )
-                        .await;
+                        if compressed_active {
+                            crate::compressed_rpc::relay_compress_to_quic(
+                                &mut tcp_r,
+                                &mut q_send,
+                                selected_codec,
+                                Arc::clone(&last_activity_ms),
+                                Some(&counters[0]),
+                                Some(&comp_counters),
+                            )
+                            .await;
+                        } else {
+                            relay_metered(
+                                &mut tcp_r,
+                                &mut q_send,
+                                Arc::clone(&last_activity_ms),
+                                Some(&counters[0]),
+                            )
+                            .await;
+                        }
                         let _ = q_send.finish();
                     };
                     let s2c = async {
-                        relay_metered(
-                            &mut q_recv,
-                            &mut tcp_w,
-                            Arc::clone(&last_activity_ms),
-                            Some(&counters[1]),
-                        )
-                        .await;
+                        if compressed_active {
+                            crate::compressed_rpc::relay_decompress_from_quic(
+                                &mut q_recv,
+                                &mut tcp_w,
+                                Arc::clone(&last_activity_ms),
+                                Some(&counters[1]),
+                                Some(&comp_counters),
+                            )
+                            .await;
+                        } else {
+                            relay_metered(
+                                &mut q_recv,
+                                &mut tcp_w,
+                                Arc::clone(&last_activity_ms),
+                                Some(&counters[1]),
+                            )
+                            .await;
+                        }
                         let _ = tcp_w.shutdown().await;
                     };
                     tokio::pin!(c2s);

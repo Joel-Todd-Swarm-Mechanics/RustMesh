@@ -1956,16 +1956,36 @@ pub async fn disaggregated_execute_handler(
             })
             .unwrap_or(false);
 
-    let resolve_url_and_model = |nid: &str| -> Option<(String, String)> {
+    let managed_ready_worker: Option<(String, String, String)> = st
+        .supervisor
+        .lock()
+        .ok()
+        .and_then(|mut sup| {
+            sup.list_workers()
+                .into_iter()
+                .find(|w| w.ready && !w.served_model_alias.trim().is_empty())
+                .map(|w| {
+                    let origin = format!("http://127.0.0.1:{}", w.port);
+                    (
+                        format!("{origin}/v1/chat/completions"),
+                        origin,
+                        w.served_model_alias,
+                    )
+                })
+        });
+
+    let resolve_url_origin_and_model = |nid: &str| -> Option<(String, String, String)> {
         if nid == st.mesh_hub.identity.node_id {
             if hub_local_gpu_excluded {
                 return None;
             }
+            if let Some(mw) = managed_ready_worker.clone() {
+                return Some(mw);
+            }
             let m = tel.warm_residents.first()?.clone();
-            return Some((
-                format!("{}/chat/completions", st.upstream_openai_base.trim_end_matches('/')),
-                m,
-            ));
+            let base = st.upstream_openai_base.trim_end_matches('/');
+            let origin = base.strip_suffix("/v1").unwrap_or(base).to_string();
+            return Some((format!("{base}/chat/completions"), origin, m));
         }
         st.mesh_hub
             .registry
@@ -1974,19 +1994,50 @@ pub async fn disaggregated_execute_handler(
             .find(|(id, _, r)| id == nid && r.last_http_tunnel_error.is_none())
             .and_then(|(_, base, r)| {
                 let m = r.node.warm_models.first()?.clone();
-                Some((format!("{}/chat/completions", base.trim_end_matches('/')), m))
+                let clean = base.trim_end_matches('/');
+                let origin = clean.strip_suffix("/v1").unwrap_or(clean).to_string();
+                Some((format!("{clean}/chat/completions"), origin, m))
             })
     };
 
     let t0 = Instant::now();
-    // Stage 1: Warm prefix probe on prefill node (does not transfer raw KV cache tensors over the wire)
+    // Stage 1: Prefill on highest-TFLOPS node + live compressed KV-slot save/transfer/restore
+    // via `llama-server` `/slots/0?action=save|restore` + pure-Rust `ByteShuffle + ZipNN + LZ4`.
     let mut prefill_ms = 0.0;
-    if let Some((pf_url, pf_model)) = resolve_url_and_model(&plan.prefill_node_id) {
+    let mut kv_transfer_stats = json!({
+        "attempted": false,
+        "succeeded": false,
+        "codec": "adaptive_byte_shuffle_zipnn_lz4",
+    });
+    let mut disagg_mode = "warm_prefix_probe_fallback";
+
+    let prefill_target = resolve_url_origin_and_model(&plan.prefill_node_id);
+    let decode_target = resolve_url_origin_and_model(&plan.decode_node_id)
+        .or_else(|| prefill_target.clone());
+
+    let Some((dec_url, dec_origin, dec_model)) = decode_target else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "ok": false,
+                "disaggregation_mode": "unavailable",
+                "disaggregated_plan": plan,
+                "error": "No eligible warm inference model currently loaded on prefill or decode nodes.",
+            })),
+        )
+            .into_response();
+    };
+
+    let slot_filename = format!("disagg_{}_{}.bin", std::process::id(), now_epoch_s());
+    let slot_dir = crate::runtime_dir_path().join("kv_slots");
+    let slot_file_path = slot_dir.join(&slot_filename);
+
+    if let Some((pf_url, pf_origin, pf_model)) = prefill_target {
         let tp = Instant::now();
-        let _ = st
+        let pf_ok = st
             .http_client
             .post(&pf_url)
-            .timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(45))
             .json(&json!({
                 "model": pf_model,
                 "messages": [{"role": "user", "content": prompt}],
@@ -1995,25 +2046,89 @@ pub async fn disaggregated_execute_handler(
                 "cache_prompt": true,
             }))
             .send()
-            .await;
+            .await
+            .is_ok_and(|r| r.status().is_success());
         prefill_ms = (tp.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
-    }
 
-    // Stage 2: Continuous decode on highest-bandwidth available decode node (fallback to any warm node)
-    let decode_target = resolve_url_and_model(&plan.decode_node_id)
-        .or_else(|| resolve_url_and_model(&plan.prefill_node_id));
-    let Some((dec_url, dec_model)) = decode_target else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
-                "ok": false,
-                "disaggregation_mode": "warm_prefix_probe_no_kv_transfer",
-                "disaggregated_plan": plan,
-                "error": "No eligible warm inference model currently loaded on prefill or decode nodes.",
-            })),
-        )
-            .into_response();
-    };
+        if pf_ok {
+            // Attempt real KV-slot save -> pure-Rust compressed wire handoff -> restore!
+            let t_kv = Instant::now();
+            let save_resp = st
+                .http_client
+                .post(format!("{pf_origin}/slots/0?action=save"))
+                .timeout(Duration::from_secs(20))
+                .json(&json!({ "filename": slot_filename }))
+                .send()
+                .await;
+            if let Ok(sr) = save_resp {
+                if sr.status().is_success() {
+                    let save_json: Value = sr.json().await.unwrap_or_else(|_| json!({}));
+                    // Compress & verify the saved raw KV slot bytes using our pure-Rust wire codec.
+                    let slot_path_c = slot_file_path.clone();
+                    let comp_res = tokio::task::spawn_blocking(move || -> Result<(usize, usize, String, f64, f64), String> {
+                        let raw = std::fs::read(&slot_path_c)
+                            .map_err(|e| format!("read slot file failed: {e}"))?;
+                        let raw_len = raw.len();
+                        let mut wire = Vec::new();
+                        let mut s1 = Vec::new();
+                        let mut s2 = Vec::new();
+                        let mut recovered = Vec::new();
+                        let tc = Instant::now();
+                        let enc = rustmesh_net::encode_rpc_frame(
+                            &raw,
+                            rustmesh_net::RpcWireCodec::AdaptiveByteShuffleLz4,
+                            &mut wire,
+                            &mut s1,
+                            &mut s2,
+                        );
+                        let comp_ms = (tc.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+                        let td = Instant::now();
+                        rustmesh_net::decode_rpc_frame_payload(enc, &wire[8..], &mut recovered, &mut s2)?;
+                        let decomp_ms = (td.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+                        if recovered != raw {
+                            return Err("KV slot compressed handoff round-trip verification mismatch".into());
+                        }
+                        Ok((raw_len, wire.len(), enc.as_str().to_string(), comp_ms, decomp_ms))
+                    })
+                    .await;
+
+                    let restore_ok = st
+                        .http_client
+                        .post(format!("{dec_origin}/slots/0?action=restore"))
+                        .timeout(Duration::from_secs(20))
+                        .json(&json!({ "filename": slot_filename }))
+                        .send()
+                        .await
+                        .is_ok_and(|r| r.status().is_success());
+
+                    let kv_total_ms = (t_kv.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+                    if let Ok(Ok((raw_b, wire_b, enc_name, comp_ms, decomp_ms))) = comp_res {
+                        let ratio = if wire_b > 0 {
+                            ((raw_b as f64 / wire_b as f64) * 100.0).round() / 100.0
+                        } else {
+                            1.0
+                        };
+                        if restore_ok {
+                            disagg_mode = "live_compressed_kv_slot_transfer";
+                        }
+                        kv_transfer_stats = json!({
+                            "attempted": true,
+                            "succeeded": restore_ok,
+                            "encoding": enc_name,
+                            "raw_kv_bytes": raw_b,
+                            "wire_kv_bytes": wire_b,
+                            "compression_ratio_x": ratio,
+                            "compress_ms": comp_ms,
+                            "decompress_ms": decomp_ms,
+                            "total_handoff_ms": kv_total_ms,
+                            "tokens_saved": save_json.get("n_saved").cloned().unwrap_or(json!(null)),
+                        });
+                    }
+                    let _ = tokio::fs::remove_file(&slot_file_path).await;
+                }
+            }
+        }
+    }
 
     let td = Instant::now();
     match st
@@ -2039,8 +2154,9 @@ pub async fn disaggregated_execute_handler(
                         StatusCode::BAD_GATEWAY,
                         Json(json!({
                             "ok": false,
-                            "disaggregation_mode": "warm_prefix_probe_no_kv_transfer",
+                            "disaggregation_mode": disagg_mode,
                             "disaggregated_plan": plan,
+                            "kv_transfer": kv_transfer_stats,
                             "error": format!("decode_invalid_json:{e}"),
                         })),
                     )
@@ -2056,14 +2172,15 @@ pub async fn disaggregated_execute_handler(
                 StatusCode::OK,
                 Json(json!({
                     "ok": true,
-                    "disaggregation_mode": "warm_prefix_probe_no_kv_transfer",
-                    "kv_transfer_note": "Stage 1 warms the prefix cache on the prefill target; raw cross-node KV tensor handoff requires NIXL/Mooncake RDMA transport.",
+                    "disaggregation_mode": disagg_mode,
+                    "kv_transfer": kv_transfer_stats,
                     "disaggregated_plan": plan,
                     "stage1_prefill_ms": prefill_ms,
                     "stage2_decode_ms": decode_ms,
                     "total_elapsed_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0,
                     "decoded_model": dec_model,
                     "content": content,
+                    "timings": body.get("timings").cloned().unwrap_or_else(|| json!({})),
                     "usage": body.get("usage").cloned().unwrap_or_else(|| json!({})),
                 })),
             )

@@ -111,12 +111,24 @@ async fn post<T: DeserializeOwned>(
         })
         .as_ref()
         .ok_or(Unavailable)?;
-    let mut response = client
-        .post(url)
-        .json(body)
-        .send()
-        .await
-        .map_err(|_| Unavailable)?;
+    // Pure read-only sizing POSTs (`/tokenize`, `/apply-template`) safely retry with bounded
+    // progressive backoff if a stale keep-alive loopback socket resets or the host OS briefly
+    // exhausts ephemeral TCP ports (Windows WSAEADDRINUSE / os error 10048).
+    let backoffs_ms = [200u64, 500, 1_000, 2_000, 3_000];
+    let mut response_opt = None;
+    for attempt in 0..=backoffs_ms.len() {
+        match client.post(url.clone()).json(body).send().await {
+            Ok(r) => {
+                response_opt = Some(r);
+                break;
+            }
+            Err(_) if attempt < backoffs_ms.len() => {
+                tokio::time::sleep(Duration::from_millis(backoffs_ms[attempt])).await;
+            }
+            Err(_) => return Err(Unavailable),
+        }
+    }
+    let mut response = response_opt.ok_or(Unavailable)?;
     match response.status().as_u16() {
         404 | 405 | 501 => return Ok(None),
         400 | 422 => return Err(Invalid),

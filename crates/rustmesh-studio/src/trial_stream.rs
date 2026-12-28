@@ -193,7 +193,7 @@ impl Readings {
     pub fn wall_rate(&self) -> Option<f64> {
         let secs = self.elapsed?.as_secs_f64();
         let n = self.output?;
-        (secs > 0. && !self.mismatch()).then(|| n as f64 / secs)
+        (secs > 0. && !self.mismatch()).then_some(n as f64 / secs)
     }
 }
 pub(crate) enum Event {

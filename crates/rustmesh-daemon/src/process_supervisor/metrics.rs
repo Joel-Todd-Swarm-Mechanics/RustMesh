@@ -272,6 +272,33 @@ pub fn parse_freetoken_stats_json(body: &str) -> WorkerLiveMetricsSnapshot {
     snap
 }
 
+/// Connects to `addr` with bounded backoff retries specifically when the host OS reports
+/// transient `ErrorKind::AddrInUse` (e.g. Windows `WSAEADDRINUSE` / `os error 10048` during
+/// co-tenant ephemeral TCP port bursts), never misclassifying a healthy peer as dead.
+fn connect_rpc_probe_with_addr_in_use_retry(
+    addr: &SocketAddr,
+    timeout: Duration,
+) -> std::io::Result<TcpStream> {
+    let backoffs_ms = [300u64, 600, 1_200, 2_000, 3_000];
+    let mut last_err = None;
+    for attempt in 0..=backoffs_ms.len() {
+        match TcpStream::connect_timeout(addr, timeout) {
+            Ok(s) => return Ok(s),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempt < backoffs_ms.len() => {
+                last_err = Some(e);
+                std::thread::sleep(Duration::from_millis(backoffs_ms[attempt]));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "local OS ephemeral TCP port exhaustion (AddrInUse)",
+        )
+    }))
+}
+
 /// Probes real TCP reachability and measured RTT (ms) to one or more `rpc-server` peers.
 pub fn probe_rpc_peers(peers: &[String], timeout_ms: u64) -> Vec<RpcPeerProbeResult> {
     let timeout = Duration::from_millis(timeout_ms.clamp(100, 5_000));
@@ -281,7 +308,7 @@ pub fn probe_rpc_peers(peers: &[String], timeout_ms: u64) -> Vec<RpcPeerProbeRes
             let trimmed = ep.trim();
             let t0 = Instant::now();
             match trimmed.parse::<SocketAddr>() {
-                Ok(addr) => match TcpStream::connect_timeout(&addr, timeout) {
+                Ok(addr) => match connect_rpc_probe_with_addr_in_use_retry(&addr, timeout) {
                     Ok(_) => RpcPeerProbeResult {
                         endpoint: trimmed.to_string(),
                         reachable: true,
@@ -298,7 +325,7 @@ pub fn probe_rpc_peers(peers: &[String], timeout_ms: u64) -> Vec<RpcPeerProbeRes
                 Err(_) => {
                     use std::net::ToSocketAddrs;
                     match trimmed.to_socket_addrs().ok().and_then(|mut it| it.next()) {
-                        Some(addr) => match TcpStream::connect_timeout(&addr, timeout) {
+                        Some(addr) => match connect_rpc_probe_with_addr_in_use_retry(&addr, timeout) {
                             Ok(_) => RpcPeerProbeResult {
                                 endpoint: trimmed.to_string(),
                                 reachable: true,
@@ -418,7 +445,8 @@ where
     F: FnMut() -> (bool, String),
 {
     let effective_timeout_secs = clamp_worker_ready_timeout_secs(timeout_secs);
-    let deadline = Instant::now() + Duration::from_secs(effective_timeout_secs);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(effective_timeout_secs);
     let health_url = format!("http://127.0.0.1:{port}/health");
     let models_url = format!("http://127.0.0.1:{port}/v1/models");
     let magnitude_models_url = format!("http://127.0.0.1:{port}/inference/v1/models");
@@ -445,7 +473,18 @@ where
             invalidate_loopback_port_probe_cache(port);
             return Ok(());
         }
-        tokio::time::sleep(Duration::from_millis(350).min(deadline.saturating_duration_since(Instant::now()))).await;
+        // Adaptive poll backoff: fast 250ms polling during initial 2s for quick 2B-9B startups,
+        // easing to 600ms (2-8s) and 1,250ms (>8s) on large 30B-122B RPC splits so `503 Loading`
+        // responses from `cpp-httplib` (Connection: close) cut Windows TIME_WAIT socket churn by ~3.5x.
+        let elapsed = started.elapsed();
+        let poll_interval = if elapsed < Duration::from_secs(2) {
+            Duration::from_millis(250)
+        } else if elapsed < Duration::from_secs(8) {
+            Duration::from_millis(600)
+        } else {
+            Duration::from_millis(1_250)
+        };
+        tokio::time::sleep(poll_interval.min(deadline.saturating_duration_since(Instant::now()))).await;
     }
     let (_, stderr_tail) = check_alive_and_stderr();
     Err(format!(
