@@ -2,11 +2,30 @@
 
 ## Supported Versions
 
-Security fixes are maintained on the latest `2.x` release line (`v2.3.x`).
+Security fixes and cryptographic updates are maintained on the current `2.7.x` release line:
+
+| Version | Supported |
+| :--- | :--- |
+| `2.7.x` | Yes |
+| `< 2.7.0` | No (please upgrade to the latest release) |
 
 ## Reporting a Vulnerability
 
-Please report security issues privately using **GitHub Private Vulnerability Reporting** (`Security -> Advisories -> Report a vulnerability` on this repository). Do **not** open a public issue before coordinated review.
+Please report security issues privately using **GitHub Private Vulnerability Reporting**:
+
+- **Preferred reporting URL:** https://github.com/joel-todd/RustMesh/security/advisories/new
+- **Maintainer contact:** `joel-todd@users.noreply.github.com` (for coordinated security inquiries when GitHub Advisories is unavailable)
+
+Do **not** open a public GitHub issue, Discussion, or pull request containing exploit details prior to coordinated remediation.
+
+## Disclosure and Response Policy
+
+We follow a standard **90-day coordinated vulnerability disclosure** process:
+
+- **Acknowledgement:** Within **48 hours** of receiving a report.
+- **Triage and severity assessment:** Within **5 business days**.
+- **Patch and advisory target:** Within **7 to 14 days** for critical or high-severity issues, published with a signed release, CycloneDX SBOM, and Sigstore Rekor build provenance attestation.
+- **Credit:** Reporters receive public credit in the security advisory and release notes unless anonymity is requested.
 
 ## Security Architecture
 
