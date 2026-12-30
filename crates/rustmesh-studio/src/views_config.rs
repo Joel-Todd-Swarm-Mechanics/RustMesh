@@ -190,6 +190,7 @@ impl RustMeshStudioApp {
         match self.page(crate::NavTab::ConfigAndAudit) {
             crate::Page::Tuning => return self.render_tuning(ui, snap),
             crate::Page::Runtime => return self.render_runtime(ui, snap),
+            crate::Page::Mcp => return self.render_mcp_agents_page(ui, snap),
             crate::Page::Security => return self.render_enterprise_security_card(ui, snap),
             crate::Page::Activity => return self.render_activity(ui),
             _ => {}

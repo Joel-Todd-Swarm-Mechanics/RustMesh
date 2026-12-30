@@ -720,6 +720,143 @@ impl RustMeshStudioApp {
                     });
             }
 
+            ui.add_space(6.0);
+            if let Some(tq) = hkv.get("last_turboquant_bench").filter(|v| v.is_object()) {
+                let tq_ok = tq.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                let tq_toks = tq
+                    .get("tokens_benchmarked")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let tq_backend = tq
+                    .get("accelerator_backend")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("rust_rayon_simd");
+                let fp16_mib = tq.get("fp16_mib").and_then(Value::as_f64).unwrap_or(0.0);
+                let comp_mib = tq
+                    .get("compressed_mib")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let saved_mib = tq
+                    .get("fp16_mib_saved")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let speedup_x = tq
+                    .get("gpu_speedup_x")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0);
+                let profiles = tq.get("profiles").and_then(Value::as_array);
+                let p3_ratio = profiles
+                    .and_then(|arr| arr.first())
+                    .and_then(|p| p.get("compression_ratio_vs_fp16"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let t4 = profiles.and_then(|arr| arr.get(3));
+                let t4_cos = t4
+                    .and_then(|p| p.get("mean_cosine_similarity"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let t4_recall = t4
+                    .and_then(|p| p.get("top1_needle_recall_pct"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let kernel_is_gpu =
+                    tq_backend.contains("cuda") || tq_backend.contains("metal");
+
+                Frame::new()
+                    .fill(BG_SURFACE)
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(9))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            badge(
+                                ui,
+                                if tq_ok { "TURBOQUANT KV" } else { "TURBOQUANT FAIL" },
+                                if tq_ok { STATE_OK } else { BRAND_AMBER },
+                            );
+                            badge(
+                                ui,
+                                &tq_backend.to_ascii_uppercase(),
+                                if kernel_is_gpu { STATE_OK } else { TEXT_MUTED },
+                            );
+                            if p3_ratio > 0.0 {
+                                badge(ui, &format!("Polar3 {p3_ratio:.2}x vs FP16"), BRAND_COPPER);
+                            }
+                            if t4_cos > 0.0 {
+                                badge(
+                                    ui,
+                                    &format!("Turbo4+QJL cos {t4_cos:.4} · {t4_recall:.0}% recall"),
+                                    TEXT_PRIMARY,
+                                );
+                            }
+                            if speedup_x > 1.0 {
+                                badge(ui, &format!("GPU {speedup_x:.2}x vs CPU"), STATE_OK);
+                            }
+                        });
+                        if fp16_mib > 0.0 {
+                            ui.add_space(5.0);
+                            let bar_w = ui.available_width().max(180.0);
+                            let (bar_rect, _) = ui.allocate_exact_size(
+                                egui::vec2(bar_w, 12.0),
+                                egui::Sense::hover(),
+                            );
+                            let p = ui.painter_at(bar_rect);
+                            p.rect_filled(bar_rect, CornerRadius::same(5), BG_CANVAS);
+                            let comp_frac = (comp_mib / fp16_mib).clamp(0.0, 1.0) as f32;
+                            let w_comp = (bar_w * comp_frac).max(0.0);
+                            let w_saved = (bar_w - w_comp).max(0.0);
+                            if w_comp > 0.5 {
+                                p.rect_filled(
+                                    egui::Rect::from_min_size(
+                                        bar_rect.min,
+                                        egui::vec2(w_comp, bar_rect.height()),
+                                    ),
+                                    CornerRadius::same(4),
+                                    BRAND_COPPER,
+                                );
+                            }
+                            if w_saved > 0.5 {
+                                p.rect_filled(
+                                    egui::Rect::from_min_size(
+                                        egui::pos2(bar_rect.left() + w_comp, bar_rect.top()),
+                                        egui::vec2(w_saved, bar_rect.height()),
+                                    ),
+                                    CornerRadius::same(4),
+                                    STATE_OK,
+                                );
+                            }
+                            ui.add_space(3.0);
+                            let saved_pct = ((saved_mib / fp16_mib) * 100.0).clamp(0.0, 100.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!("Compressed KV: {comp_mib:.3} MiB"))
+                                        .color(BRAND_COPPER)
+                                        .size(10.5)
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "·  FP16 Saved: {saved_mib:.3} MiB ({saved_pct:.1}% reduction from {fp16_mib:.3} MiB across {tq_toks} tok)"
+                                    ))
+                                    .color(STATE_OK)
+                                    .size(10.5)
+                                    .strong(),
+                                );
+                            });
+                        }
+                    });
+            } else {
+                ui.label(
+                    RichText::new(
+                        "Run TurboQuant bench above to measure live FP16 -> 3/4-bit KV savings and GPU speedup",
+                    )
+                    .color(TEXT_DIM)
+                    .size(11.0),
+                );
+            }
+
             if let Some(sessions) = hkv.get("sessions").and_then(Value::as_array) {
                 if !sessions.is_empty() {
                     ui.add_space(6.0);

@@ -8,9 +8,46 @@ use std::io::{self, BufRead, Write};
 
 use serde_json::{json, Value};
 
-use super::{flag_value, loopback_http_json};
+use super::{flag_value, has_flag, loopback_http_json_with_token};
 
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
+
+#[derive(Debug, Clone)]
+pub(crate) struct McpServerConfig {
+    pub hub_url: String,
+    pub api_key: Option<String>,
+    pub read_only: bool,
+}
+
+#[cfg(test)]
+impl McpServerConfig {
+    pub(crate) fn from_url(hub_url: impl Into<String>) -> Self {
+        Self {
+            hub_url: hub_url.into(),
+            api_key: None,
+            read_only: false,
+        }
+    }
+}
+
+fn is_mutating_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "spawn_worker" | "acquire_gpu_lease" | "release_gpu_lease"
+    )
+}
+
+fn env_truthy(key: &str) -> bool {
+    std::env::var(key)
+        .ok()
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false)
+}
 
 fn tool_definitions() -> Value {
     json!([
@@ -149,17 +186,91 @@ fn tool_definitions() -> Value {
     ])
 }
 
-fn execute_mcp_tool(hub_url: &str, name: &str, args: &Value) -> Result<Value, String> {
+fn tool_definitions_filtered(read_only: bool) -> Value {
+    let all = tool_definitions();
+    if !read_only {
+        return all;
+    }
+    let filtered: Vec<Value> = all
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|tool| {
+            tool.get("annotations")
+                .and_then(|a| a.get("readOnlyHint"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .collect();
+    Value::Array(filtered)
+}
+
+fn normalize_lease_args(args: &Value) -> Value {
+    let mut obj = args.as_object().cloned().unwrap_or_default();
+    if !obj.contains_key("project_id") {
+        if let Some(proj) = obj.get("project").cloned() {
+            obj.insert("project_id".to_string(), proj);
+        }
+    }
+    if !obj.contains_key("requested_model_weight_gb") {
+        if let Some(vram_mib) = obj.get("vram_mib").and_then(Value::as_f64) {
+            let gb = ((vram_mib / 1024.0) * 100.0).round() / 100.0;
+            obj.insert("requested_model_weight_gb".to_string(), json!(gb.max(0.1)));
+        }
+    }
+    Value::Object(obj)
+}
+
+fn execute_mcp_tool(cfg: &McpServerConfig, name: &str, args: &Value) -> Result<Value, String> {
+    if cfg.read_only && is_mutating_tool(name) {
+        return Err(format!(
+            "Tool '{name}' is blocked because RustMesh MCP server is running in --read-only mode."
+        ));
+    }
+    let tok = cfg.api_key.as_deref();
+    let hub_url = cfg.hub_url.as_str();
     let (status, body) = match name {
-        "cluster_status" => loopback_http_json("GET", hub_url, "/v1/rustmesh/compute-state", None, 10_000)?,
+        "cluster_status" => loopback_http_json_with_token(
+            "GET",
+            hub_url,
+            "/v1/rustmesh/compute-state",
+            None,
+            10_000,
+            tok,
+        )?,
         "list_models" => {
-            let (s1, active) = loopback_http_json("GET", hub_url, "/v1/models", None, 10_000)?;
-            let (_, local) = loopback_http_json("GET", hub_url, "/v1/rustmesh/models/local", None, 10_000)?;
-            (s1, json!({ "active_models": active, "local_catalog": local }))
+            let (s1, active) =
+                loopback_http_json_with_token("GET", hub_url, "/v1/models", None, 10_000, tok)?;
+            if matches!(s1, 401 | 403) {
+                (s1, active)
+            } else {
+                let (s2, local) = loopback_http_json_with_token(
+                    "GET",
+                    hub_url,
+                    "/v1/rustmesh/models/local",
+                    None,
+                    10_000,
+                    tok,
+                )?;
+                if matches!(s2, 401 | 403) {
+                    (s2, local)
+                } else {
+                    (s1, json!({ "active_models": active, "local_catalog": local }))
+                }
+            }
         }
         "plan_split" => {
-            let payload = serde_json::to_string(args).map_err(|e| format!("Invalid JSON args: {e}"))?;
-            loopback_http_json("POST", hub_url, "/v1/rustmesh/plan/split", Some(&payload), 30_000)?
+            let payload =
+                serde_json::to_string(args).map_err(|e| format!("Invalid JSON args: {e}"))?;
+            loopback_http_json_with_token(
+                "POST",
+                hub_url,
+                "/v1/rustmesh/plan/split",
+                Some(&payload),
+                30_000,
+                tok,
+            )?
         }
         "spawn_worker" => {
             let mut obj = args.as_object().cloned().unwrap_or_default();
@@ -167,28 +278,67 @@ fn execute_mcp_tool(hub_url: &str, name: &str, args: &Value) -> Result<Value, St
                 .or_insert_with(|| Value::String("llama_server".to_string()));
             let payload = serde_json::to_string(&Value::Object(obj))
                 .map_err(|e| format!("Invalid JSON args: {e}"))?;
-            loopback_http_json("POST", hub_url, "/v1/rustmesh/workers/spawn", Some(&payload), 120_000)?
+            loopback_http_json_with_token(
+                "POST",
+                hub_url,
+                "/v1/rustmesh/workers/spawn",
+                Some(&payload),
+                120_000,
+                tok,
+            )?
         }
         "acquire_gpu_lease" => {
-            let payload = serde_json::to_string(args).map_err(|e| format!("Invalid JSON args: {e}"))?;
-            loopback_http_json("POST", hub_url, "/v1/rustmesh/leases/acquire", Some(&payload), 10_000)?
+            let normalized = normalize_lease_args(args);
+            let payload = serde_json::to_string(&normalized)
+                .map_err(|e| format!("Invalid JSON args: {e}"))?;
+            loopback_http_json_with_token(
+                "POST",
+                hub_url,
+                "/v1/rustmesh/leases/acquire",
+                Some(&payload),
+                10_000,
+                tok,
+            )?
         }
         "release_gpu_lease" => {
-            let payload = serde_json::to_string(args).map_err(|e| format!("Invalid JSON args: {e}"))?;
-            loopback_http_json("POST", hub_url, "/v1/rustmesh/leases/release", Some(&payload), 10_000)?
+            let payload =
+                serde_json::to_string(args).map_err(|e| format!("Invalid JSON args: {e}"))?;
+            loopback_http_json_with_token(
+                "POST",
+                hub_url,
+                "/v1/rustmesh/leases/release",
+                Some(&payload),
+                10_000,
+                tok,
+            )?
         }
-        "export_telemetry" => {
-            loopback_http_json("POST", hub_url, "/v1/rustmesh/telemetry/export-anonymous", Some("{}"), 15_000)?
-        }
+        "export_telemetry" => loopback_http_json_with_token(
+            "POST",
+            hub_url,
+            "/v1/rustmesh/telemetry/export-anonymous",
+            Some("{}"),
+            15_000,
+            tok,
+        )?,
         other => return Err(format!("Unknown MCP tool '{other}'")),
     };
+    if matches!(status, 401 | 403) {
+        return Err(format!(
+            "Hub returned HTTP {status} (RBAC authentication required or insufficient scope). Pass --token <key> or set RUSTMESH_API_KEY."
+        ));
+    }
     Ok(json!({
         "http_status": status,
         "data": body
     }))
 }
 
+#[cfg(test)]
 pub(crate) fn handle_mcp_request(hub_url: &str, req: &Value) -> Option<Value> {
+    handle_mcp_request_with_config(&McpServerConfig::from_url(hub_url), req)
+}
+
+pub(crate) fn handle_mcp_request_with_config(cfg: &McpServerConfig, req: &Value) -> Option<Value> {
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
     let id = req.get("id").cloned();
 
@@ -209,14 +359,15 @@ pub(crate) fn handle_mcp_request(hub_url: &str, req: &Value) -> Option<Value> {
             }
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tool_definitions() })),
+        "tools/list" => Ok(json!({ "tools": tool_definitions_filtered(cfg.read_only) })),
         "tools/call" => {
             let params = req.get("params").unwrap_or(&Value::Null);
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let tool_args = params.get("arguments").unwrap_or(&Value::Null);
-            match execute_mcp_tool(hub_url, tool_name, tool_args) {
+            match execute_mcp_tool(cfg, tool_name, tool_args) {
                 Ok(val) => {
-                    let pretty = serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
+                    let pretty =
+                        serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
                     Ok(json!({
                         "content": [{ "type": "text", "text": pretty }],
                         "isError": false
@@ -249,6 +400,20 @@ pub fn run_mcp_server_cli(args: &[String]) -> Result<(), String> {
     let hub_url = flag_value(args, "--url")
         .or_else(|| std::env::var("RUSTMESH_ENDPOINT").ok())
         .unwrap_or_else(|| "http://127.0.0.1:11435".to_string());
+    let api_key = flag_value(args, "--token")
+        .or_else(|| flag_value(args, "--api-key"))
+        .or_else(|| {
+            std::env::var("RUSTMESH_API_KEY")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    let read_only = has_flag(args, "--read-only") || env_truthy("RUSTMESH_MCP_READ_ONLY");
+    let cfg = McpServerConfig {
+        hub_url,
+        api_key,
+        read_only,
+    };
 
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
@@ -261,7 +426,7 @@ pub fn run_mcp_server_cli(args: &[String]) -> Result<(), String> {
             continue;
         }
         let response = match serde_json::from_str::<Value>(trimmed) {
-            Ok(req) => handle_mcp_request(&hub_url, &req),
+            Ok(req) => handle_mcp_request_with_config(&cfg, &req),
             Err(e) => Some(json!({
                 "jsonrpc": "2.0",
                 "id": Value::Null,
@@ -444,6 +609,138 @@ mod tests {
                 assert_eq!(payload["data"]["engine"], json!("llama_server"));
             }
         }
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn mcp_server_forwards_bearer_token_blocks_mutations_in_read_only_and_explains_401() {
+        let cfg_ro = McpServerConfig {
+            hub_url: "http://127.0.0.1:1".to_string(),
+            api_key: None,
+            read_only: true,
+        };
+        let ro_list = handle_mcp_request_with_config(
+            &cfg_ro,
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .unwrap();
+        let ro_tools = ro_list["result"]["tools"].as_array().unwrap();
+        assert_eq!(ro_tools.len(), 4);
+        assert!(ro_tools
+            .iter()
+            .all(|t| t["annotations"]["readOnlyHint"] == json!(true)));
+
+        for blocked in ["spawn_worker", "acquire_gpu_lease", "release_gpu_lease"] {
+            let res = handle_mcp_request_with_config(
+                &cfg_ro,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": blocked, "arguments": {}}
+                }),
+            )
+            .unwrap();
+            assert_eq!(res["result"]["isError"], json!(true));
+            let msg = res["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(msg.contains("--read-only"));
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hub_url = format!("http://{addr}");
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut req_line = String::new();
+                reader.read_line(&mut req_line).unwrap();
+                let mut auth_header = String::new();
+                let mut content_len = 0usize;
+                loop {
+                    let mut hdr = String::new();
+                    reader.read_line(&mut hdr).unwrap();
+                    if hdr.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = hdr.split_once(':') {
+                        if k.eq_ignore_ascii_case("authorization") {
+                            auth_header = v.trim().to_string();
+                        } else if k.eq_ignore_ascii_case("content-length") {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut body_buf = vec![0u8; content_len];
+                if content_len > 0 {
+                    reader.read_exact(&mut body_buf).unwrap();
+                }
+                let (status_line, resp_json) = if auth_header == "Bearer rmk_adm_testtoken" {
+                    let parsed: Value =
+                        serde_json::from_slice(&body_buf).unwrap_or_else(|_| json!({}));
+                    (
+                        "HTTP/1.1 200 OK",
+                        json!({
+                            "ok": true,
+                            "project_id": parsed["project_id"],
+                            "requested_model_weight_gb": parsed["requested_model_weight_gb"]
+                        }),
+                    )
+                } else {
+                    ("HTTP/1.1 401 Unauthorized", json!({"error": "RBAC auth required"}))
+                };
+                let body = resp_json.to_string();
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+
+        // 1. Missing token gets clear RBAC 401 guidance
+        let unauth = handle_mcp_request_with_config(
+            &McpServerConfig::from_url(&hub_url),
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "cluster_status", "arguments": {}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(unauth["result"]["isError"], json!(true));
+        assert!(unauth["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("RUSTMESH_API_KEY"));
+
+        // 2. Valid Bearer token passes + lease args normalize project/vram_mib -> project_id/requested_model_weight_gb
+        let authed = handle_mcp_request_with_config(
+            &McpServerConfig {
+                hub_url,
+                api_key: Some("rmk_adm_testtoken".to_string()),
+                read_only: false,
+            },
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "acquire_gpu_lease",
+                    "arguments": {"project": "my-agent", "vram_mib": 4096}
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(authed["result"]["isError"], json!(false));
+        let payload: Value =
+            serde_json::from_str(authed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(payload["data"]["project_id"], json!("my-agent"));
+        assert_eq!(payload["data"]["requested_model_weight_gb"], json!(4.0));
 
         server.join().unwrap();
     }

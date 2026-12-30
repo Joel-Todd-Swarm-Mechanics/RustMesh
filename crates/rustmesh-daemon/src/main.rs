@@ -902,7 +902,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }),
                 );
                 for p in hub_ref.registry.list_peers() {
-                    let sev = if p.last_tunnel_error.is_some() || p.stale || p.gpu_temp_c >= 80 {
+                    let has_real_tunnel_err = p.last_tunnel_error.as_deref().is_some_and(|e| {
+                        !routes_diagnostics::is_intentional_rpc_reservation(Some(e))
+                    });
+                    let sev = if has_real_tunnel_err || p.stale || p.gpu_temp_c >= 80 {
                         "warn"
                     } else {
                         "info"

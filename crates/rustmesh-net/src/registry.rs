@@ -617,8 +617,16 @@ impl MeshHubRegistry {
     }
 
     pub fn prune_missing_shard_dirs(&self) {
-        let mut g = self.extra_shard_dirs.lock().unwrap_or_else(|p| p.into_inner());
-        g.retain(|p| p.is_dir());
+        let snapshot: Vec<PathBuf> = self
+            .extra_shard_dirs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let missing: Vec<PathBuf> = snapshot.into_iter().filter(|p| !p.is_dir()).collect();
+        if !missing.is_empty() {
+            let mut g = self.extra_shard_dirs.lock().unwrap_or_else(|p| p.into_inner());
+            g.retain(|p| !missing.iter().any(|m| m == p));
+        }
     }
 
     pub fn shard_dir(&self) -> Option<PathBuf> {
@@ -632,12 +640,24 @@ impl MeshHubRegistry {
                 out.push(primary);
             }
         }
-        let mut extra = self.extra_shard_dirs.lock().unwrap_or_else(|p| p.into_inner());
-        extra.retain(|d| d.is_dir());
-        for d in extra.iter() {
-            if !out.iter().any(|p| p == d) {
-                out.push(d.clone());
+        let extra_snapshot: Vec<PathBuf> = self
+            .extra_shard_dirs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let mut missing = Vec::new();
+        for d in extra_snapshot {
+            if d.is_dir() {
+                if !out.iter().any(|p| p == &d) {
+                    out.push(d);
+                }
+            } else {
+                missing.push(d);
             }
+        }
+        if !missing.is_empty() {
+            let mut extra = self.extra_shard_dirs.lock().unwrap_or_else(|p| p.into_inner());
+            extra.retain(|d| !missing.iter().any(|m| m == d));
         }
         out
     }

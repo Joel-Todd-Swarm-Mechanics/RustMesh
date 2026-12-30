@@ -27,6 +27,50 @@ use crate::probe::{
 use crate::quic_ctrl_handlers::handle_peer_ctrl_message;
 use crate::read_tickets_from_file;
 
+/// Installs one persistent process-wide `SIGINT + SIGTERM` listener backed by a latched `watch`
+/// channel so `tokio::select!` loops NEVER drop/re-register Unix signal handlers between ticks
+/// and `RpcChildGuard` / `LocalServeChildGuard` always terminate child `rpc-server`/`llama-server`
+/// process groups cleanly with zero leaked GPU/UMA orphans.
+fn shutdown_signal_rx() -> tokio::sync::watch::Receiver<bool> {
+    static SHUTDOWN_RX: std::sync::OnceLock<tokio::sync::watch::Receiver<bool>> =
+        std::sync::OnceLock::new();
+    SHUTDOWN_RX
+        .get_or_init(|| {
+            let (tx, rx) = tokio::sync::watch::channel(false);
+            tokio::spawn(async move {
+                #[cfg(unix)]
+                {
+                    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                        Ok(mut sigterm) => {
+                            tokio::select! {
+                                _ = tokio::signal::ctrl_c() => {}
+                                _ = sigterm.recv() => {}
+                            }
+                        }
+                        Err(_) => {
+                            let _ = tokio::signal::ctrl_c().await;
+                        }
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = tokio::signal::ctrl_c().await;
+                }
+                let _ = tx.send(true);
+            });
+            rx
+        })
+        .clone()
+}
+
+async fn wait_for_shutdown_signal() {
+    let mut rx = shutdown_signal_rx();
+    if *rx.borrow() {
+        return;
+    }
+    let _ = rx.wait_for(|&signaled| signaled).await;
+}
+
 fn write_private_ticket_file(path: &Path, content: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -121,6 +165,7 @@ pub(crate) fn encode_powershell_utf16le_base64(script: &str) -> String {
 }
 
 pub(crate) async fn run_join_cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+            let _shutdown_armed = shutdown_signal_rx();
             let _ = rustmesh_hw::promote_service_runtime_priority();
             let mut auto_reconnect = args.iter().any(|a| a == "--reconnect");
             let mut ticket_file_path = parse_flag_str(args, "--ticket-file");
@@ -222,7 +267,7 @@ pub(crate) async fn run_join_cli(args: &[String]) -> Result<(), Box<dyn std::err
                                 "[rustmesh-node] Waiting for valid ticket file ({e}); retrying in 3s..."
                             );
                             tokio::select! {
-                                _ = tokio::signal::ctrl_c() => return Ok(()),
+                                _ = wait_for_shutdown_signal() => return Ok(()),
                                 _ = tokio::time::sleep(Duration::from_secs(3)) => {}
                             }
                         }
@@ -437,7 +482,7 @@ pub(crate) async fn run_join_cli(args: &[String]) -> Result<(), Box<dyn std::err
                             wait_dur.as_secs_f64()
                         );
                         tokio::select! {
-                            _ = tokio::signal::ctrl_c() => {
+                            _ = wait_for_shutdown_signal() => {
                                 println!("[rustmesh-node] Clean shutdown complete.");
                                 break;
                             }
@@ -452,6 +497,7 @@ pub(crate) async fn run_join_cli(args: &[String]) -> Result<(), Box<dyn std::err
 /// Runs a persistent TLS 1.3 QUIC reverse-dial listener on a public/cloud compute peer so a
 /// NATted local Hub can dial outbound and authenticate strictly via Ed25519 `HubReverseHello`.
 pub(crate) async fn run_listen_cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let _shutdown_armed = shutdown_signal_rx();
     let _ = rustmesh_hw::promote_service_runtime_priority();
     let data_dir = node_data_dir();
     std::fs::create_dir_all(&data_dir)?;
@@ -567,7 +613,7 @@ pub(crate) async fn run_listen_cli(args: &[String]) -> Result<(), Box<dyn std::e
                 break;
             };
             tokio::select! {
-                _ = tokio::signal::ctrl_c() => None,
+                _ = wait_for_shutdown_signal() => None,
                 res = listener.accept_verified_hub(&allowed_hub_pubkey) => Some(res),
             }
         };
@@ -1031,8 +1077,9 @@ async fn run_established_session(
         .and_then(|v| v.build_number);
     loop {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
+            _ = wait_for_shutdown_signal() => {
                 let _ = local_serve.lock().await.stop();
+                rpc_guard.stop();
                 client.close();
                 return Ok(SessionExit::CtrlC);
             }

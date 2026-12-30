@@ -214,6 +214,7 @@ impl RealProcessSupervisor {
         let llama_bin = resolve_binary_path("RUSTMESH_LLAMA_SERVER_BIN", "llama-server");
         let betelgeuse_bin = resolve_binary_path("RUSTMESH_BETELGEUSE_BIN", "betelgeuse");
         let strata_bin = resolve_binary_path("RUSTMESH_STRATA_BIN", "strata");
+        let tundra_bin = resolve_binary_path("RUSTMESH_TUNDRA_BIN", "tundra");
         let magnitude_bin = resolve_binary_path("RUSTMESH_MAGNITUDE_BIN", "magnitude");
         let freetoken_bin = resolve_freetoken_binary_path();
         let warpgrid_bin = resolve_binary_path("RUSTMESH_WARPGRID_BIN", "warpgrid");
@@ -223,31 +224,42 @@ impl RealProcessSupervisor {
         let vllm_rs_bin = resolve_binary_path("RUSTMESH_VLLM_RS_BIN", "vllm-rs");
         let mlx_bin = resolve_binary_path("RUSTMESH_MLX_SERVER_BIN", "mlx_lm.server")
             .or_else(|| resolve_binary_path("RUSTMESH_MLX_LAUNCH_BIN", "mlx.launch"));
-        let (wsl_ready, wsl_ft_ready, wsl_betelgeuse_ready, wsl_strata_ready, wsl_warpgrid_ready) =
-            if cfg!(target_os = "windows") {
-                let wsl_bin = super::freetoken_sidecar::resolve_wsl_binary_path_cached();
-                (
-                    super::freetoken_sidecar::cached_wsl2_distro_ready(wsl_bin.as_deref()),
-                    super::freetoken_sidecar::cached_wsl2_freetoken_cli_ready(wsl_bin.as_deref()),
-                    super::freetoken_sidecar::cached_wsl2_cli_ready(
-                        wsl_bin.as_deref(),
-                        "Ubuntu",
-                        "betelgeuse",
-                    ),
-                    super::freetoken_sidecar::cached_wsl2_cli_ready(
-                        wsl_bin.as_deref(),
-                        "Ubuntu",
-                        "strata",
-                    ),
-                    super::freetoken_sidecar::cached_wsl2_cli_ready(
-                        wsl_bin.as_deref(),
-                        "Ubuntu",
-                        "warpgrid",
-                    ),
-                )
-            } else {
-                (false, false, false, false, false)
-            };
+        let (
+            wsl_ready,
+            wsl_ft_ready,
+            wsl_betelgeuse_ready,
+            wsl_strata_ready,
+            wsl_tundra_ready,
+            wsl_warpgrid_ready,
+        ) = if cfg!(target_os = "windows") {
+            let wsl_bin = super::freetoken_sidecar::resolve_wsl_binary_path_cached();
+            (
+                super::freetoken_sidecar::cached_wsl2_distro_ready(wsl_bin.as_deref()),
+                super::freetoken_sidecar::cached_wsl2_freetoken_cli_ready(wsl_bin.as_deref()),
+                super::freetoken_sidecar::cached_wsl2_cli_ready(
+                    wsl_bin.as_deref(),
+                    "Ubuntu",
+                    "betelgeuse",
+                ),
+                super::freetoken_sidecar::cached_wsl2_cli_ready(
+                    wsl_bin.as_deref(),
+                    "Ubuntu",
+                    "strata",
+                ),
+                super::freetoken_sidecar::cached_wsl2_cli_ready(
+                    wsl_bin.as_deref(),
+                    "Ubuntu",
+                    "tundra",
+                ),
+                super::freetoken_sidecar::cached_wsl2_cli_ready(
+                    wsl_bin.as_deref(),
+                    "Ubuntu",
+                    "warpgrid",
+                ),
+            )
+        } else {
+            (false, false, false, false, false, false)
+        };
         Self::format_discovered_engines_json(
             llama_bin.is_some(),
             None,
@@ -256,6 +268,8 @@ impl RealProcessSupervisor {
             freetoken_bin.is_some(),
             betelgeuse_bin.is_some(),
             strata_bin.is_some(),
+            None,
+            tundra_bin.is_some(),
             None,
             warpgrid_bin.is_some(),
             None,
@@ -269,6 +283,7 @@ impl RealProcessSupervisor {
             wsl_ft_ready,
             wsl_betelgeuse_ready,
             wsl_strata_ready,
+            wsl_tundra_ready,
             wsl_warpgrid_ready,
         )
     }
@@ -283,6 +298,8 @@ impl RealProcessSupervisor {
         betelgeuse_avail: bool,
         strata_avail: bool,
         strata_version: Option<&str>,
+        tundra_avail: bool,
+        tundra_version: Option<&str>,
         warpgrid_avail: bool,
         warpgrid_version: Option<&str>,
         rpc_avail: bool,
@@ -295,6 +312,7 @@ impl RealProcessSupervisor {
         wsl_ft_avail: bool,
         wsl_betelgeuse_avail: bool,
         wsl_strata_avail: bool,
+        wsl_tundra_avail: bool,
         wsl_warpgrid_avail: bool,
     ) -> Value {
         json!({
@@ -383,6 +401,23 @@ impl RealProcessSupervisor {
                 "supports_elastic_1m_context": true,
                 "supports_8gb_128k_zero_ssd": true,
             },
+            "tundra": {
+                "available": tundra_avail || wsl_tundra_avail,
+                "native_binary": tundra_avail,
+                "wsl2_cuda_bridge_ready": wsl_tundra_avail,
+                "installed_version": tundra_version,
+                "license": "MIT",
+                "target_architecture": "nvidia_ampere_sm86_sm80",
+                "default_port": 8080,
+                "openai_base_path": "/v1",
+                "supports_kv_type_select": true,
+                "supported_kv_types": ["auto", "fp16", "bf16", "fp8", "q8", "q4"],
+                "supports_three_tier_offload": true,
+                "supports_multi_gpu_tp_ep": true,
+                "supports_specdec_dflash2_mtp": true,
+                "supports_runtime_cvec": true,
+                "security_policy": "loopback_only_over_encrypted_quic_tunnel",
+            },
             "warpgrid": {
                 "available": warpgrid_avail || wsl_warpgrid_avail,
                 "native_binary": warpgrid_avail,
@@ -421,7 +456,7 @@ impl RealProcessSupervisor {
             },
             "wsl2_cuda_bridge": {
                 "available": wsl_avail,
-                "supported_engines": ["betelgeuse", "freetoken", "strata", "warpgrid", "wsl_sglang", "wsl_vllm"],
+                "supported_engines": ["betelgeuse", "freetoken", "strata", "tundra", "warpgrid", "wsl_sglang", "wsl_vllm"],
             }
         })
     }
@@ -431,6 +466,7 @@ impl RealProcessSupervisor {
         let llama_bin = resolve_binary_path("RUSTMESH_LLAMA_SERVER_BIN", "llama-server");
         let betelgeuse_bin = resolve_binary_path("RUSTMESH_BETELGEUSE_BIN", "betelgeuse");
         let strata_bin = resolve_binary_path("RUSTMESH_STRATA_BIN", "strata");
+        let tundra_bin = resolve_binary_path("RUSTMESH_TUNDRA_BIN", "tundra");
         let magnitude_bin = resolve_binary_path("RUSTMESH_MAGNITUDE_BIN", "magnitude");
         let freetoken_bin = resolve_freetoken_binary_path();
         let warpgrid_bin = resolve_binary_path("RUSTMESH_WARPGRID_BIN", "warpgrid");
@@ -440,35 +476,49 @@ impl RealProcessSupervisor {
         let vllm_rs_bin = resolve_binary_path("RUSTMESH_VLLM_RS_BIN", "vllm-rs");
         let mlx_bin = resolve_binary_path("RUSTMESH_MLX_SERVER_BIN", "mlx_lm.server")
             .or_else(|| resolve_binary_path("RUSTMESH_MLX_LAUNCH_BIN", "mlx.launch"));
-        let (wsl_ready, wsl_ft_ready, wsl_betelgeuse_ready, wsl_strata_ready, wsl_warpgrid_ready) =
-            if cfg!(target_os = "windows") {
-                let wsl_bin = super::freetoken_sidecar::resolve_wsl_binary_path_cached();
-                (
-                    super::freetoken_sidecar::probe_wsl2_distro_ready(wsl_bin.as_deref()),
-                    super::freetoken_sidecar::probe_wsl2_freetoken_cli_ready(
-                        wsl_bin.as_deref(),
-                        "Ubuntu",
-                    ),
-                    super::freetoken_sidecar::probe_wsl2_cli_ready(
-                        wsl_bin.as_deref(),
-                        "Ubuntu",
-                        "betelgeuse",
-                    ),
-                    super::freetoken_sidecar::probe_wsl2_cli_ready(
-                        wsl_bin.as_deref(),
-                        "Ubuntu",
-                        "strata",
-                    ),
-                    super::freetoken_sidecar::probe_wsl2_cli_ready(
-                        wsl_bin.as_deref(),
-                        "Ubuntu",
-                        "warpgrid",
-                    ),
-                )
-            } else {
-                (false, false, false, false, false)
-            };
+        let (
+            wsl_ready,
+            wsl_ft_ready,
+            wsl_betelgeuse_ready,
+            wsl_strata_ready,
+            wsl_tundra_ready,
+            wsl_warpgrid_ready,
+        ) = if cfg!(target_os = "windows") {
+            let wsl_bin = super::freetoken_sidecar::resolve_wsl_binary_path_cached();
+            (
+                super::freetoken_sidecar::probe_wsl2_distro_ready(wsl_bin.as_deref()),
+                super::freetoken_sidecar::probe_wsl2_freetoken_cli_ready(
+                    wsl_bin.as_deref(),
+                    "Ubuntu",
+                ),
+                super::freetoken_sidecar::probe_wsl2_cli_ready(
+                    wsl_bin.as_deref(),
+                    "Ubuntu",
+                    "betelgeuse",
+                ),
+                super::freetoken_sidecar::probe_wsl2_cli_ready(
+                    wsl_bin.as_deref(),
+                    "Ubuntu",
+                    "strata",
+                ),
+                super::freetoken_sidecar::probe_wsl2_cli_ready(
+                    wsl_bin.as_deref(),
+                    "Ubuntu",
+                    "tundra",
+                ),
+                super::freetoken_sidecar::probe_wsl2_cli_ready(
+                    wsl_bin.as_deref(),
+                    "Ubuntu",
+                    "warpgrid",
+                ),
+            )
+        } else {
+            (false, false, false, false, false, false)
+        };
         let strata_ver = strata_bin
+            .as_deref()
+            .and_then(|p| probe_cli_semver_tag(Path::new(p)));
+        let tundra_ver = tundra_bin
             .as_deref()
             .and_then(|p| probe_cli_semver_tag(Path::new(p)));
         let warpgrid_ver = warpgrid_bin
@@ -495,6 +545,8 @@ impl RealProcessSupervisor {
             betelgeuse_bin.is_some(),
             strata_bin.is_some(),
             strata_ver.as_deref(),
+            tundra_bin.is_some(),
+            tundra_ver.as_deref(),
             warpgrid_bin.is_some(),
             warpgrid_ver.as_deref(),
             rpc_bin.is_some(),
@@ -507,6 +559,7 @@ impl RealProcessSupervisor {
             wsl_ft_ready,
             wsl_betelgeuse_ready,
             wsl_strata_ready,
+            wsl_tundra_ready,
             wsl_warpgrid_ready,
         )
     }

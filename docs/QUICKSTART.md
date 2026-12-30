@@ -9,7 +9,7 @@ Set up a single machine or multi-machine encrypted GPU compute pool in under 3 m
 - **Rust 1.88+** (`rustup.rs`) if compiling from source
 - **A supported local inference engine** on `PATH` or alongside the RustMesh binaries (RustMesh also downloads and SHA-256 verifies `llama-server` and `ggml-rpc-server` automatically on first Hub launch):
   - `llama-server` / `ggml-rpc-server` (`llama.cpp b13721+`, `ik_llama.cpp`, **Betelgeuse `v0.10.1`**, or **Strata `v0.2.44`**)
-  - Optional: `warpgrid` (**WarpGrid `v0.11.2+`** loopback-only C++20 GPU engine via native Linux/macOS or WSL2 CUDA bridge), `ft serve` (**FreeToken** `[EXPERIMENTAL]` Apache-2.0 `q*` RAM + GPU MoE serving on Linux or WSL2; Windows and macOS also run `q*` natively through `llama-server` without WSL2), `magnitude serve` (**Magnitude `0.3.52`** Apache-2.0 3-tier NVMe MoE streaming), `mistralrs-server`, `ExLlamaV3`, Apple **MLX**, or **vLLM / SGLang**
+  - Optional: `tundra-server` (**MIT `alesha-pro/Tundra`** Ampere `sm_86`/`sm_80` CUDA engine), `warpgrid` (**WarpGrid `v0.11.2+`** loopback-only C++20 GPU engine via native Linux/macOS or WSL2 CUDA bridge), `ft serve` (**FreeToken** `[EXPERIMENTAL]` Apache-2.0 `q*` RAM + GPU MoE serving on Linux or WSL2; Windows and macOS also run `q*` natively through `llama-server` without WSL2), `magnitude serve` (**Magnitude `0.3.52`** Apache-2.0 3-tier NVMe MoE streaming), `mistralrs-server`, `ExLlamaV3`, Apple **MLX**, or **vLLM / SGLang**
 - **Windows build dependencies:** Visual Studio 2022 Build Tools (`Desktop development with C++` + Windows 10/11 SDK).
 - **Linux build & runtime dependencies:** No OpenSSL headers required (RustMesh uses pure-Rust `rustls`). For prebuilt `llama-server` archives, install `libgomp1` (`sudo apt-get install -y libgomp1` on Debian/Ubuntu; `sudo dnf install -y libgomp` on Fedora/Rocky). Building `rustmesh-studio` from source requires `pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev`.
 - **macOS build dependencies:** Xcode Command Line Tools (`xcode-select --install`).
@@ -37,7 +37,7 @@ cargo build --release --workspace
 ./target/release/rustmesh-node install --desktop-shortcut
 ```
 
-This compiles all four executables in `target/release/` (`220` modular `.rs` source files across `7` crates, `355+` automated tests):
+This compiles all four executables in `target/release/` (`236` modular `.rs` source files across `7` crates, `391+` automated tests):
 - `rustmesh-studio`: Native 60 FPS GPU desktop control plane (`~9.1 MB`)
 - `rustmesh-daemon`: Local OpenAI-compatible & native orchestration gateway (`127.0.0.1:11435`) & QUIC Hub (`:11436`)
 - `rustmesh-node`: Cross-platform GPU compute peer CLI, doctor & auto-tuner
@@ -86,7 +86,7 @@ RustMesh Studio connects to your local Hub and provides five navigation groups. 
 2. **Add nodes:** 1-click SSH/WinRM deploy, 6-digit pairing codes, `noexec`-safe FAT32/exFAT 3-OS USB Kit, and signed QUIC OTA fleet updates
 3. **Models & hardware (`Run a model`, `Test a model`, `Library`, `Devices`, `Benchmarks`, `Engines`):** Explicit 3-mode **`Where to run`** guard (`This hub`, `One remote node`, `Split across nodes`), **`Placement`** selector (`Auto`, `GPU`, `CPU only`, `Rust CPU`, `GPU + RAM`, `GPU + RAM + NVMe`), **`Advanced settings`**, real-time Cluster Model Library, `GPU 0..N` per-card monitor, and live benchmarks
 4. **Fleet health (`Status`, `Diagnostics`, `Recovery & limits`):** Scalable **Fleet Health Radar** (`3/3 ONLINE` rings, per-GPU temp/watts/VRAM/RTT), 4-stage causal **`Incident & Repair Timeline`** (`1. OBSERVED -> 2. DIAGNOSED -> 3. EXECUTED -> 4. VERIFIED`), optional **Model-Assisted Diagnostics**, editable guardrails, and OOB recovery profiles
-5. **Settings & audit (`Local hub`, `Engine tuning`, `Runtime`, `Security`, `Activity log`):** Cross-OS Boot Persistence & keep-awake, Local Hub configuration, FreeToken & Elastic MoE settings, 1-click **Export & Analyse Fleet Telemetry**, RBAC/BLAKE3 security, and verified audit log
+5. **Settings & audit (`Local hub`, `Engine tuning`, `Runtime`, `MCP & agents`, `Security`, `Activity log`):** Cross-OS Boot Persistence & keep-awake, Local Hub configuration, FreeToken & Elastic MoE settings, 1-click **Export & Analyse Fleet Telemetry**, native MCP client config generator + live handshake tester, RBAC/BLAKE3 security, and verified audit log
 
 You can also inspect status or toggle GPU yield from any terminal across Windows, Linux, or macOS with `rustmesh-tray --status`, `rustmesh-tray --watch`, `rustmesh-tray --toggle-yield`, or `rustmesh-tray --open-studio` to open the native application.
 
@@ -99,7 +99,7 @@ RUSTMESH_ENABLE_LAN_MESH=1 ./target/release/rustmesh-daemon
 The headless daemon exposes APIs for Studio and other clients. Default local endpoints are
 - **OpenAI API Base URL:** `http://127.0.0.1:11435/v1`
 - **OpenAPI 3.1.0 Schema:** `http://127.0.0.1:11435/v1/rustmesh/openapi.json`
-- **Built-In MCP Server (stdio):** `rustmesh-node mcp-server --url http://127.0.0.1:11435`
+- **Built-In MCP Server (stdio & Streamable HTTP):** `rustmesh-node mcp-server --url http://127.0.0.1:11435 [--read-only]` or `POST http://127.0.0.1:11435/mcp`
 - **Health Probe:** `http://127.0.0.1:11435/healthz`
 - **Prometheus Metrics:** `http://127.0.0.1:11435/metrics`
 

@@ -142,6 +142,7 @@ impl SystemOwnerPatrolEngine {
                 && self.hub_yield_active
                 && self.hub_auto_yielded_by_operator
                 && !self.hub_external_training
+                && !obs.wddm_spill_risk
                 && !thermally_latched
                 && obs.gpu_temp_c <= self.thresholds.thermal_resume_c
                 && proposed_action == "none"

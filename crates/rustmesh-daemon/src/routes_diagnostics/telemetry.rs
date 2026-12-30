@@ -240,6 +240,146 @@ fn cached_secret_vault_status_json(vault_dir: &std::path::Path) -> Value {
     current
 }
 
+/// Non-blocking stale-while-revalidate cache for discovered local GGUF filenames so
+/// `GET /v1/rustmesh/compute-state` and WebSocket snapshots NEVER stall waiting on
+/// recursive filesystem scans or NTFS I/O spikes.
+fn cached_discovered_gguf_names(st: &DaemonState) -> Vec<String> {
+    struct CachedGgufNames {
+        captured_at: Option<Instant>,
+        refreshing: bool,
+        names: Vec<String>,
+    }
+    static GGUF_NAMES_CACHE: std::sync::OnceLock<Mutex<CachedGgufNames>> =
+        std::sync::OnceLock::new();
+    let cache = GGUF_NAMES_CACHE.get_or_init(|| {
+        Mutex::new(CachedGgufNames {
+            captured_at: None,
+            refreshing: false,
+            names: Vec::new(),
+        })
+    });
+    let mut should_refresh = false;
+    let current = {
+        let mut entry = cache.lock().unwrap_or_else(|p| p.into_inner());
+        let due = entry
+            .captured_at
+            .is_none_or(|ts| ts.elapsed() >= Duration::from_secs(10));
+        if due && !entry.refreshing {
+            entry.refreshing = true;
+            should_refresh = true;
+        }
+        entry.names.clone()
+    };
+    if should_refresh {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let scan_st = st.clone();
+            handle.spawn(async move {
+                let fresh = tokio::task::spawn_blocking(move || {
+                    v2_features::discover_local_gguf_files(&scan_st)
+                        .into_iter()
+                        .map(|(name, _, _)| name)
+                        .collect::<Vec<String>>()
+                })
+                .await
+                .ok();
+                let mut entry = cache.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(names) = fresh {
+                    entry.names = names;
+                }
+                entry.captured_at = Some(Instant::now());
+                entry.refreshing = false;
+            });
+        } else {
+            let fresh: Vec<String> = v2_features::discover_local_gguf_files(st)
+                .into_iter()
+                .map(|(name, _, _)| name)
+                .collect();
+            let mut entry = cache.lock().unwrap_or_else(|p| p.into_inner());
+            entry.names = fresh.clone();
+            entry.captured_at = Some(Instant::now());
+            entry.refreshing = false;
+            return fresh;
+        }
+    }
+    current
+}
+
+/// Non-blocking `try_lock()` snapshot of supervisor workers and occupied RPC endpoints so
+/// `GET /v1/rustmesh/compute-state` never stalls behind an in-flight worker launch or teardown.
+fn cached_supervisor_workers_snapshot(
+    sup_arc: &Arc<Mutex<process_supervisor::RealProcessSupervisor>>,
+) -> (
+    Vec<process_supervisor::ManagedWorkerSummary>,
+    std::collections::BTreeSet<String>,
+) {
+    type WorkerSnap = (
+        Vec<process_supervisor::ManagedWorkerSummary>,
+        std::collections::BTreeSet<String>,
+    );
+    static WORKER_SNAP_CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<usize, WorkerSnap>>> =
+        std::sync::OnceLock::new();
+    let cache = WORKER_SNAP_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let key = Arc::as_ptr(sup_arc) as usize;
+    if let Ok(mut sup) = sup_arc.try_lock() {
+        let workers = sup.list_workers();
+        let occupied = sup.occupied_rpc_endpoints();
+        drop(sup);
+        let snap = (workers.clone(), occupied.clone());
+        let mut map = cache.lock().unwrap_or_else(|p| p.into_inner());
+        if map.len() > 32 && !map.contains_key(&key) {
+            map.clear();
+        }
+        map.insert(key, snap);
+        return (workers, occupied);
+    }
+    cache
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&key)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Live zero-mock summary of multimodal vision projector (`mmproj`) lifecycle & GPU VRAM usage.
+pub(crate) fn build_vision_lifecycle_summary(
+    managed_workers: &[process_supervisor::ManagedWorkerSummary],
+    discovered_gguf_names: &[String],
+) -> Value {
+    let detected_mmproj_count = discovered_gguf_names
+        .iter()
+        .filter(|name| rustmesh_core::classify_gguf_model_role(name) == "vision_mmproj")
+        .count();
+    let active_vision: Vec<&process_supervisor::ManagedWorkerSummary> = managed_workers
+        .iter()
+        .filter(|w| w.alive && w.vision_mmproj_loaded)
+        .collect();
+    let active_vision_workers = active_vision.len();
+    let retained_vision_vram_mib: u64 = active_vision
+        .iter()
+        .filter(|w| w.vision_lifecycle_mode == rustmesh_core::VisionLifecycleMode::PinnedGpu.as_str())
+        .map(|w| w.vision_mmproj_vram_mib)
+        .sum();
+    let mode = if active_vision
+        .iter()
+        .any(|w| w.vision_lifecycle_mode == rustmesh_core::VisionLifecycleMode::PinnedGpu.as_str())
+    {
+        rustmesh_core::VisionLifecycleMode::PinnedGpu.as_str()
+    } else if active_vision
+        .iter()
+        .any(|w| w.vision_lifecycle_mode == rustmesh_core::VisionLifecycleMode::CpuOffload.as_str())
+    {
+        rustmesh_core::VisionLifecycleMode::CpuOffload.as_str()
+    } else {
+        rustmesh_core::VisionLifecycleMode::OnDemandZeroVram.as_str()
+    };
+    json!({
+        "mode": mode,
+        "detected_mmproj_count": detected_mmproj_count,
+        "active_vision_workers": active_vision_workers,
+        "retained_vision_vram_mib": retained_vision_vram_mib,
+    })
+}
+
 pub(crate) async fn global_compute_state_handler(State(st): State<DaemonState>) -> Json<Value> {
     let tel = st.telemetry_rx.borrow().clone();
     let mut lan_peers = configured_lan_gpu_peers();
@@ -253,14 +393,10 @@ pub(crate) async fn global_compute_state_handler(State(st): State<DaemonState>) 
             }
         }
     }
-    let sup_cs = Arc::clone(&st.supervisor);
-    let (managed_os_workers, occupied_rpc_endpoints) = tokio::task::spawn_blocking(move || {
-        let mut sup = sup_cs.lock().unwrap_or_else(|p| p.into_inner());
-        // Include launches and maintenance from the same snapshot as the workers.
-        (sup.list_workers(), sup.occupied_rpc_endpoints())
-    })
-    .await
-    .unwrap_or_default();
+    let (managed_os_workers, occupied_rpc_endpoints) =
+        cached_supervisor_workers_snapshot(&st.supervisor);
+    let discovered_gguf_names = cached_discovered_gguf_names(&st);
+    let vision_lifecycle = build_vision_lifecycle_summary(&managed_os_workers, &discovered_gguf_names);
     let (
         active_leases,
         completed_requests,
@@ -644,6 +780,7 @@ pub(crate) async fn global_compute_state_handler(State(st): State<DaemonState>) 
         "active_lease_count": active_leases.len(),
         "active_leases": active_leases,
         "managed_os_workers": managed_os_workers,
+        "vision_lifecycle": vision_lifecycle,
         "managed_chat_pid_pin": true,
         "attached_endpoints": crate::attached_endpoints::snapshot(),
         "occupied_rpc_endpoints": occupied_rpc_endpoints,
@@ -753,6 +890,7 @@ fn catalog_endpoints_list() -> Vec<Value> {
         json!({"category": "Acceleration & Fleet", "method": "POST", "path": "/v1/rustmesh/disaggregated/plan", "live_get": false, "description": "Plan live DistServe 2-stage Prefill->Decode handoff across Primary Hub and GPU peers"}),
         json!({"category": "Acceleration & Fleet", "method": "POST", "path": "/v1/rustmesh/disaggregated/execute", "live_get": false, "description": "Execute live 2-stage DistServe Prefill->Decode across high-TFLOPS and high-bandwidth cluster GPUs"}),
         json!({"category": "Observability & Roadmap", "method": "GET", "path": "/v1/rustmesh/roadmap", "live_get": true, "description": "Current hub telemetry, peer inventory and supervised worker observations. Performance gains require benchmark evidence."}),
+        json!({"category": "Observability & Roadmap", "method": "POST", "path": "/mcp", "live_get": false, "description": "Streamable HTTP Model Context Protocol (MCP 2025-03-26) JSON-RPC 2.0 endpoint (supports ?read_only=1 and RBAC Bearer auth)"}),
         json!({"category": "Observability & Roadmap", "method": "GET", "path": "/metrics", "live_get": true, "description": "Prometheus text exposition format (VRAM, pooled VRAM, latency histograms, scheduler, Lyapunov orchestrator)"}),
         json!({"category": "Observability & Roadmap", "method": "GET", "path": "/health", "live_get": true, "description": "Daemon health & version check"}),
         json!({"category": "Observability & Roadmap", "method": "GET", "path": "/livez", "live_get": true, "description": "Lightweight liveness probe"}),
@@ -1013,6 +1151,71 @@ mod active_in_flight_tests {
         let text = spec.to_string().to_ascii_lowercase();
         assert!(!text.contains("anthropic"));
         assert!(!text.contains("claude"));
+    }
+
+    #[test]
+    fn vision_lifecycle_reports_zero_vram_when_idle_and_real_vram_when_gpu_pinned() {
+        let files = vec![
+            "Alpha4-26B-Q4_K_M.gguf".to_string(),
+            "mmproj-Alpha4-26B-BF16.gguf".to_string(),
+        ];
+        // Zero active vision workers -> on_demand_zero_vram with 0 MiB retained VRAM
+        let idle = build_vision_lifecycle_summary(&[], &files);
+        assert_eq!(idle["mode"], json!("on_demand_zero_vram"));
+        assert_eq!(idle["detected_mmproj_count"], json!(1));
+        assert_eq!(idle["active_vision_workers"], json!(0));
+        assert_eq!(idle["retained_vision_vram_mib"], json!(0));
+
+        // Active CPU-offloaded vision worker -> still 0 MiB retained GPU VRAM
+        let cpu_worker = process_supervisor::ManagedWorkerSummary {
+            worker_id: "vision-ondemand-1".into(),
+            context_tokens_per_slot: Some(8_192),
+            engine: process_supervisor::RealEngineKind::LlamaServer,
+            pid: 1234,
+            port: 11440,
+            base_url: "http://127.0.0.1:11440/v1".into(),
+            served_model_alias: "Alpha4-26B".into(),
+            resolved_model: "Alpha4-26B-Q4_K_M.gguf".into(),
+            rpc_peers: Vec::new(),
+            applied_optimisations: Vec::new(),
+            estimated_vram_mib: 8_192,
+            idle_ttl_secs: 45,
+            keep_warm: false,
+            idle_seconds: 0,
+            uptime_seconds: 10,
+            readiness_elapsed_ms: None,
+            readiness_timeout_secs: None,
+            ready: true,
+            alive: true,
+            requests_served: 1,
+            win32_job_protected: true,
+            uses_local_hub_gpu: true,
+            vision_mmproj_loaded: true,
+            vision_lifecycle_mode: "cpu_offload".into(),
+            vision_mmproj_vram_mib: 0,
+            metrics_age_ms: None,
+            last_completion: None,
+            recent_completions: None,
+            live_prompt_tok_s: None,
+            live_decode_tok_s: None,
+            live_kv_cache_usage_pct: None,
+            live_requests_running: None,
+            live_requests_waiting: None,
+            live_prefix_cache_hit_pct: None,
+        };
+        let cpu_lc = build_vision_lifecycle_summary(std::slice::from_ref(&cpu_worker), &files);
+        assert_eq!(cpu_lc["mode"], json!("cpu_offload"));
+        assert_eq!(cpu_lc["active_vision_workers"], json!(1));
+        assert_eq!(cpu_lc["retained_vision_vram_mib"], json!(0));
+
+        // Active GPU-pinned vision worker -> reports exact projector MiB
+        let mut gpu_worker = cpu_worker;
+        gpu_worker.vision_lifecycle_mode = "pinned_gpu".into();
+        gpu_worker.vision_mmproj_vram_mib = 842;
+        let gpu_lc = build_vision_lifecycle_summary(&[gpu_worker], &files);
+        assert_eq!(gpu_lc["mode"], json!("pinned_gpu"));
+        assert_eq!(gpu_lc["active_vision_workers"], json!(1));
+        assert_eq!(gpu_lc["retained_vision_vram_mib"], json!(842));
     }
 }
 

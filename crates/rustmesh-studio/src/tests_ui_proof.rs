@@ -281,7 +281,10 @@ fn headless_egui_renders_staged_engine_pair_code_and_outcome_banners() {
                 NavTab::DeployNodes => app.render_deploy_nodes_tab(ui, &snap),
                 NavTab::HardwareAndBench => app.render_hardware_and_bench_tab(ui, &snap),
                 NavTab::FleetOperator => app.render_fleet_operator_tab(ui, &snap, 1.0),
-                NavTab::ConfigAndAudit => app.render_config_and_audit_tab(ui, &snap),
+                NavTab::ConfigAndAudit => {
+                    app.render_config_and_audit_tab(ui, &snap);
+                    app.render_mcp_agents_page(ui, &snap);
+                }
             });
         });
     }
@@ -1061,4 +1064,149 @@ fn headless_egui_renders_app_updates_states_and_top_bar_indicator(
     assert_eq!(app.active_tab, NavTab::ConfigAndAudit);
     assert_eq!(app.page(NavTab::ConfigAndAudit), Page::Hub);
     Ok(())
+}
+
+#[test]
+fn vision_projector_mode_forwards_mmproj_and_renders_live_vision_and_turboquant_gauges() {
+    use crate::views_hardware_loader::{
+        apply_vision_mode_to_spawn_payload, resolve_matched_mmproj_for_model,
+    };
+
+    let snap = ClusterLiveSnapshot {
+        online: true,
+        last_sync_utc: "12:00:00".to_string(),
+        compute_state: json!({
+            "os_family": "windows",
+            "local_gpu_sample_age_ms": 100,
+            "local_gpu": {
+                "device": "Test CUDA GPU",
+                "total_mib": 24564,
+                "free_mib": 20480,
+                "safe_allocatable_mib": 19000,
+                "sample_age_ms": 100
+            },
+            "local_host": {
+                "total_ram_mib": 65536,
+                "free_ram_mib": 48000
+            },
+            "vision_lifecycle": {
+                "mode": "on_demand_zero_vram",
+                "detected_mmproj_count": 1,
+                "active_vision_workers": 0,
+                "retained_vision_vram_mib": 0
+            }
+        }),
+        fleet_models: json!({
+            "ok": true,
+            "models": [
+                {
+                    "file_name": "Alpha4-26B-A4B-IQ4_XS.gguf",
+                    "full_path": "/models/Alpha4-26B-A4B-IQ4_XS.gguf",
+                    "role": "primary",
+                    "size_gb": 14.2
+                },
+                {
+                    "file_name": "mmproj-Alpha4-26B-A4B-BF16.gguf",
+                    "full_path": "/models/mmproj-Alpha4-26B-A4B-BF16.gguf",
+                    "role": "vision_mmproj",
+                    "size_gb": 0.82
+                }
+            ]
+        }),
+        horizon_kv: json!({
+            "ok": true,
+            "accelerator": {
+                "backend": "cuda_ptx_sm75",
+                "device_name": "Test CUDA GPU"
+            },
+            "os_direct_io_mode": "windows_file_flag_no_buffering",
+            "session_count": 0,
+            "kv_slot_sessions_count": 0,
+            "total_nvme_mib": 0.0,
+            "last_turboquant_bench": {
+                "ok": true,
+                "tokens_benchmarked": 4096,
+                "head_dim": 128,
+                "outlier_channel_magnitude": 25.0,
+                "accelerator_backend": "cuda_ptx_sm75",
+                "device_name": "Test CUDA GPU",
+                "fp16_mib": 1.0,
+                "compressed_mib": 0.2031,
+                "fp16_mib_saved": 0.7969,
+                "cpu_score_queries_per_sec": 320.0,
+                "gpu_speedup_x": 4.25,
+                "profiles": [
+                    { "profile": "polar3_3.25b", "compression_ratio_vs_fp16": 4.92, "mean_cosine_similarity": 0.976, "top1_needle_recall_pct": 100.0 },
+                    { "profile": "polar4_4.25b", "compression_ratio_vs_fp16": 3.76, "mean_cosine_similarity": 0.994, "top1_needle_recall_pct": 100.0 },
+                    { "profile": "turbo3_qjl_4.50b", "compression_ratio_vs_fp16": 3.56, "mean_cosine_similarity": 0.976, "top1_needle_recall_pct": 100.0 },
+                    { "profile": "turbo4_qjl_5.50b", "compression_ratio_vs_fp16": 2.91, "mean_cosine_similarity": 0.996, "top1_needle_recall_pct": 100.0 }
+                ]
+            }
+        }),
+        ..Default::default()
+    };
+
+    let matched = resolve_matched_mmproj_for_model("/models/Alpha4-26B-A4B-IQ4_XS.gguf", &snap);
+    assert_eq!(matched.as_deref(), Some("/models/mmproj-Alpha4-26B-A4B-BF16.gguf"));
+
+    // 1. Default On-demand 0 VRAM omits mmproj_path
+    let mut body_od = json!({"engine": "llama_server"});
+    apply_vision_mode_to_spawn_payload(&mut body_od, "on_demand_zero_vram", matched.as_deref());
+    assert!(body_od.get("mmproj_path").is_none());
+
+    // 2. CPU offload forwards mmproj_path + no_mmproj_offload=true
+    let mut body_cpu = json!({"engine": "llama_server"});
+    apply_vision_mode_to_spawn_payload(&mut body_cpu, "cpu_offload", matched.as_deref());
+    assert_eq!(body_cpu["mmproj_path"], json!("/models/mmproj-Alpha4-26B-A4B-BF16.gguf"));
+    assert_eq!(body_cpu["no_mmproj_offload"], json!(true));
+
+    // 3. Pin on GPU forwards mmproj_path + no_mmproj_offload=false
+    let mut body_gpu = json!({"engine": "llama_server"});
+    apply_vision_mode_to_spawn_payload(&mut body_gpu, "pinned_gpu", matched.as_deref());
+    assert_eq!(body_gpu["mmproj_path"], json!("/models/mmproj-Alpha4-26B-A4B-BF16.gguf"));
+    assert_eq!(body_gpu["no_mmproj_offload"], json!(false));
+
+    // 4. Headless render verifies live Vision VRAM badge + TurboQuant KV Compression Gauge
+    let mut app = RustMeshStudioApp::new("http://127.0.0.1:1".to_string());
+    app.local_load_model_path = "/models/Alpha4-26B-A4B-IQ4_XS.gguf".to_string();
+    app.advanced_engine_open = true;
+    app.open_page(NavTab::HardwareAndBench, Page::Load);
+    let ctx = egui::Context::default();
+    theme::apply_2027_obsidian_theme(&ctx);
+    let out = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1400.0, 2600.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.render_local_model_loader_card(ui, &snap);
+            });
+        },
+    );
+    let mut texts = Vec::new();
+    for c in &out.shapes {
+        collect_painted_texts(&c.shape, &mut texts);
+    }
+    assert!(
+        texts.iter().any(|t| t.contains("VISION: ON-DEMAND (0 MiB IDLE)")),
+        "expected Vision VRAM badge in loader card, got: {texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("CUDA PTX SM75") || t.contains("CUDA_PTX_SM75")),
+        "expected live TurboQuant CUDA PTX SM75 badge, got: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("GPU 4.25x vs CPU")),
+        "expected live TurboQuant GPU speedup badge"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("On-demand 0 VRAM")),
+        "expected Vision projector mode selector"
+    );
 }

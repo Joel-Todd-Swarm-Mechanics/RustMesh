@@ -251,8 +251,13 @@ pub(crate) async fn v1_models_handler(
         return *resp;
     }
     let managed_workers = {
-        let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
-        sup.list_workers()
+        let sup_arc = Arc::clone(&st.supervisor);
+        tokio::task::spawn_blocking(move || {
+            let mut sup = sup_arc.lock().unwrap_or_else(|p| p.into_inner());
+            sup.list_workers()
+        })
+        .await
+        .unwrap_or_default()
     };
     let mut data: Vec<Value> = Vec::new();
     let mut seen_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();

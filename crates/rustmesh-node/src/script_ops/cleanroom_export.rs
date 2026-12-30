@@ -21,6 +21,7 @@ const PUBLIC_ROOT_FILES: &[&str] = &[
     "Cargo.lock",
     "README.md",
     "server.json",
+    "Dockerfile",
     "AUTHORS.md",
     "CITATION.cff",
     "LICENSE",
@@ -244,6 +245,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
   id-token: write
   attestations: write
 
@@ -474,6 +476,51 @@ jobs:
           LC_ALL=C sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
           UPLOAD_FILES=( *.zip *.tar.gz *.cdx.json SHA256SUMS.txt )
           gh release upload "${{ inputs.tag }}" "${UPLOAD_FILES[@]}" --clobber
+  publish-oci:
+    needs: build
+    if: ${{ !cancelled() && inputs.platforms != 'macos-only' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Linux release artifacts for multi-arch MCP OCI image
+        uses: actions/download-artifact@v4
+        with:
+          path: oci-assets
+          merge-multiple: true
+      - name: Stage prebuilt Linux amd64 and arm64 rustmesh-node binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p prebuilt/amd64 prebuilt/arm64
+          tar -xzf "oci-assets/rustmesh-${{ inputs.tag }}-linux-x86_64.tar.gz" --strip-components=1 -C prebuilt/amd64 "rustmesh-${{ inputs.tag }}-linux-x86_64/rustmesh-node"
+          tar -xzf "oci-assets/rustmesh-${{ inputs.tag }}-linux-aarch64.tar.gz" --strip-components=1 -C prebuilt/arm64 "rustmesh-${{ inputs.tag }}-linux-aarch64/rustmesh-node"
+          chmod +x prebuilt/amd64/rustmesh-node prebuilt/arm64/rustmesh-node
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Smoke-test local OCI MCP stdio initialize and tools/list
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build --target runtime-prebuilt --platform linux/amd64 --load -t rustmesh-mcp-smoke:local .
+          OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"oci-smoke","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | docker run --rm -i rustmesh-mcp-smoke:local mcp-server)"
+          printf '%s\n' "$OUT" | grep -q '"rustmesh-mcp"'
+          printf '%s\n' "$OUT" | grep -q '"cluster_status"'
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push multi-arch GHCR OCI image matching server.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          OWNER_LOWER="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          VER="${{ inputs.tag }}"
+          VER="${VER#v}"
+          IMAGE="ghcr.io/${OWNER_LOWER}/rustmesh"
+          docker buildx build --target runtime-prebuilt --platform linux/amd64,linux/arm64 --push \
+            -t "${IMAGE}:${VER}" -t "${IMAGE}:latest" .
 "#;
 
 fn rendered_public_release_yaml() -> String {

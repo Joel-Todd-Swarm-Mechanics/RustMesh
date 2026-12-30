@@ -71,7 +71,7 @@ fn usage_text() -> String {
            rustmesh-node doctor [--json]\n\
            rustmesh-node telemetry-bundle [--out <dir>] [--daemon 127.0.0.1:11435] [--concurrency 100] [--model <alias>] [--run-inference] [--json]\n\
            rustmesh-node telemetry-analyze [--dir <path>] [--hours <N>] [--out <report.md|json>] [--json]\n\
-           rustmesh-node mcp-server [--url http://127.0.0.1:11435]\n\
+           rustmesh-node mcp-server [--url http://127.0.0.1:11435] [--token <api-key>] [--read-only]\n\
            rustmesh-node probe [--max-vram-pct 85]\n\
            rustmesh-node tune [--gpu \"<name>\"] [--vram-mib 8192] [--os windows|linux|macos] [--json]\n\
            rustmesh-node moe-plan --model <gguf-or-id> [--top-k 8 --weight-gb 142.0 --total-params-b 284 --active-params-b 21] [--usable-vram-gb 20.4] [--free-ram-gb 156] [--context 131072] [--json]\n\

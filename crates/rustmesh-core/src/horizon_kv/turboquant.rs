@@ -14,16 +14,17 @@
 
 use std::time::Instant;
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::horizon_kv::{f16_bits_to_f32, f32_to_f16_bits};
+use crate::horizon_kv::{f16_bits_to_f32, f32_to_f16_bits, HorizonQBoxAccelerator};
 use crate::tah_quant::{fwht_tile_64, TAH_TILE_SIZE};
 
 /// Tile width matching `fwht_tile_64`.
 pub const TURBOQUANT_TILE: usize = TAH_TILE_SIZE;
 
 /// Optimal 3-bit (8-level) Lloyd-Max centroids for standard normal `N(0, 1)`.
-const LLOYD_MAX_3BIT: [f32; 8] = [
+pub(crate) const LLOYD_MAX_3BIT: [f32; 8] = [
     -2.151_946, -1.343_909, -0.756_005, -0.245_094, 0.245_094, 0.756_005, 1.343_909, 2.151_946,
 ];
 
@@ -33,7 +34,7 @@ const LLOYD_MAX_3BIT_BOUNDS: [f32; 7] = [
 ];
 
 /// Optimal 4-bit (16-level) Lloyd-Max centroids for standard normal `N(0, 1)`.
-const LLOYD_MAX_4BIT: [f32; 16] = [
+pub(crate) const LLOYD_MAX_4BIT: [f32; 16] = [
     -2.732_597, -2.069_016, -1.618_046, -1.256_23, -0.942_342, -0.656_759, -0.388_045, -0.128_398,
     0.128_398, 0.388_045, 0.656_759, 0.942_342, 1.256_23, 1.618_046, 2.069_016, 2.732_597,
 ];
@@ -50,7 +51,7 @@ const RADEMACHER_POLAR_MASK: u64 = 0xA55A_C33C_9669_5AA5;
 const RADEMACHER_QJL_MASK: u64 = 0x6996_3CC3_5AA5_C33C;
 
 /// `sqrt(pi / 2)` unbiased scale constant for 1-bit Gaussian/Hadamard QJL inner product estimator.
-const SQRT_PI_OVER_2: f32 = 1.253_314_1;
+pub(crate) const SQRT_PI_OVER_2: f32 = 1.253_314_1;
 
 /// Supported TurboQuant KV bit-widths and optional unbiased QJL residual correction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,6 +395,154 @@ impl TurboQuantVector {
     }
 }
 
+/// Flat contiguous GPU- and SIMD-friendly key archive built from `&[TurboQuantVector]`
+/// for coalesced CUDA PTX (`sm_75+`), Apple Metal 3.x SIMD-group, and Rayon CPU scoring.
+#[derive(Debug, Clone)]
+pub struct PackedTurboQuantKeys {
+    pub precision: TurboQuantPrecision,
+    pub num_keys: usize,
+    pub n_tiles: usize,
+    pub code_stride: usize,
+    pub codes: Vec<u8>,
+    pub rms: Vec<f32>,
+    pub qjl_res_norm: Vec<f32>,
+    pub qjl_signs: Vec<u64>,
+}
+
+impl PackedTurboQuantKeys {
+    /// Packs a slice of uniform-precision `TurboQuantVector`s into contiguous SoA arrays.
+    pub fn from_vectors(vectors: &[TurboQuantVector]) -> Self {
+        let Some(first) = vectors.first() else {
+            return Self {
+                precision: TurboQuantPrecision::Polar3,
+                num_keys: 0,
+                n_tiles: 0,
+                code_stride: 24,
+                codes: Vec::new(),
+                rms: Vec::new(),
+                qjl_res_norm: Vec::new(),
+                qjl_signs: Vec::new(),
+            };
+        };
+        let precision = first.precision;
+        let num_keys = vectors.len();
+        let n_tiles = first.tiles.len();
+        let code_stride = if precision.is_3bit() { 24 } else { 32 };
+        let has_qjl = precision.has_qjl();
+        let total_tiles = num_keys.saturating_mul(n_tiles);
+
+        let mut codes = Vec::with_capacity(total_tiles.saturating_mul(code_stride));
+        let mut rms = Vec::with_capacity(total_tiles);
+        let mut qjl_res_norm = Vec::with_capacity(total_tiles);
+        let mut qjl_signs = Vec::with_capacity(total_tiles);
+
+        for vec in vectors {
+            for t in 0..n_tiles {
+                if let Some(tile) = vec.tiles.get(t) {
+                    codes.extend_from_slice(&tile.codes[..code_stride]);
+                    rms.push(f16_bits_to_f32(tile.rms_f16));
+                    if has_qjl {
+                        qjl_res_norm.push(f16_bits_to_f32(tile.qjl_res_norm_f16));
+                        qjl_signs.push(tile.qjl_signs);
+                    } else {
+                        qjl_res_norm.push(0.0);
+                        qjl_signs.push(0);
+                    }
+                } else {
+                    codes.resize(codes.len() + code_stride, 0);
+                    rms.push(0.0);
+                    qjl_res_norm.push(0.0);
+                    qjl_signs.push(0);
+                }
+            }
+        }
+
+        Self {
+            precision,
+            num_keys,
+            n_tiles,
+            code_stride,
+            codes,
+            rms,
+            qjl_res_norm,
+            qjl_signs,
+        }
+    }
+
+    #[inline]
+    fn score_one_key_cpu(&self, key_idx: usize, pq: &TurboQuantPreparedQuery) -> f32 {
+        let is_3bit = self.precision.is_3bit();
+        let has_qjl = self.precision.has_qjl();
+        let tiles_to_score = self.n_tiles.min(pq.polar_tiles.len());
+        let tile_base = key_idx * self.n_tiles;
+        let mut total = 0.0f32;
+
+        for t in 0..tiles_to_score {
+            let tile_flat = tile_base + t;
+            let code_off = tile_flat * self.code_stride;
+            let tile_codes = &self.codes[code_off..code_off + self.code_stride];
+            let q_rot = &pq.polar_tiles[t];
+            let rms = self.rms[tile_flat];
+            let mut tile_dot = 0.0f32;
+
+            if is_3bit {
+                for g in 0..8 {
+                    let acc = u32::from(tile_codes[g * 3])
+                        | (u32::from(tile_codes[g * 3 + 1]) << 8)
+                        | (u32::from(tile_codes[g * 3 + 2]) << 16);
+                    let base = g * 8;
+                    for k in 0..8 {
+                        let idx = ((acc >> (k * 3)) & 0x07) as usize;
+                        tile_dot += q_rot[base + k] * LLOYD_MAX_3BIT[idx];
+                    }
+                }
+            } else {
+                for pair in 0..32 {
+                    let b = tile_codes[pair];
+                    tile_dot += q_rot[pair * 2] * LLOYD_MAX_4BIT[(b & 0x0F) as usize];
+                    tile_dot += q_rot[pair * 2 + 1] * LLOYD_MAX_4BIT[((b >> 4) & 0x0F) as usize];
+                }
+            }
+            total += tile_dot * rms;
+
+            if has_qjl {
+                let res_norm = self.qjl_res_norm[tile_flat];
+                if res_norm > 0.0 {
+                    let q_qjl = &pq.qjl_tiles[t];
+                    let signs = self.qjl_signs[tile_flat];
+                    let mut qjl_sum = 0.0f32;
+                    for (j, &qv) in q_qjl.iter().enumerate() {
+                        if ((signs >> j) & 1) != 0 {
+                            qjl_sum += qv;
+                        } else {
+                            qjl_sum -= qv;
+                        }
+                    }
+                    total += (SQRT_PI_OVER_2 / 8.0) * res_norm * qjl_sum;
+                }
+            }
+        }
+        total
+    }
+
+    /// Scores all packed keys on CPU (multi-core Rayon above 512 keys, single-thread below).
+    pub fn score_cpu(&self, pq: &TurboQuantPreparedQuery) -> Vec<f32> {
+        if self.num_keys == 0 || self.n_tiles == 0 {
+            return Vec::new();
+        }
+        if self.num_keys >= 512 {
+            (0..self.num_keys)
+                .into_par_iter()
+                .map(|k| self.score_one_key_cpu(k, pq))
+                .collect()
+        } else {
+            (0..self.num_keys)
+                .map(|k| self.score_one_key_cpu(k, pq))
+                .collect()
+        }
+    }
+}
+
 /// Measured result for one TurboQuant bit-width profile.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurboQuantProfileMetrics {
@@ -407,6 +556,20 @@ pub struct TurboQuantProfileMetrics {
     pub encode_tokens_per_sec: f64,
     pub score_queries_per_sec: f64,
     pub top1_needle_recall_pct: f64,
+    #[serde(default)]
+    pub accelerator_backend: String,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default)]
+    pub fp16_mib: f64,
+    #[serde(default)]
+    pub compressed_mib: f64,
+    #[serde(default)]
+    pub fp16_mib_saved: f64,
+    #[serde(default)]
+    pub cpu_score_queries_per_sec: f64,
+    #[serde(default)]
+    pub gpu_speedup_x: f64,
 }
 
 /// Complete live hardware receipt for `POST /v1/rustmesh/horizon-kv/turboquant-bench`.
@@ -416,14 +579,29 @@ pub struct TurboQuantBenchReceipt {
     pub tokens_benchmarked: usize,
     pub head_dim: usize,
     pub outlier_channel_magnitude: f32,
+    #[serde(default)]
+    pub accelerator_backend: String,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default)]
+    pub fp16_mib: f64,
+    #[serde(default)]
+    pub compressed_mib: f64,
+    #[serde(default)]
+    pub fp16_mib_saved: f64,
+    #[serde(default)]
+    pub cpu_score_queries_per_sec: f64,
+    #[serde(default)]
+    pub gpu_speedup_x: f64,
     pub profiles: Vec<TurboQuantProfileMetrics>,
     pub completed_at_utc: String,
 }
 
-/// Runs a live pure-Rust TurboQuant benchmark across all 4 modes (`Polar3`, `Polar4`, `Turbo3Qjl`,
-/// `Turbo4Qjl`) on realistic heavy-outlier LLM key vectors (`25x` channel spikes) and verifies
-/// compression ratio, cosine fidelity, unbiased inner-product error, and 100% top-1 needle recall.
-pub fn run_live_turboquant_benchmark(
+/// Runs a live TurboQuant benchmark across all 4 modes (`Polar3`, `Polar4`, `Turbo3Qjl`,
+/// `Turbo4Qjl`) using the provided `HorizonQBoxAccelerator` (CUDA PTX / Apple Metal / Rayon CPU),
+/// timing both CPU and GPU scoring honestly to report real measured speedup and FP16 MiB savings.
+pub fn run_live_turboquant_benchmark_with_accel(
+    accel: &mut HorizonQBoxAccelerator,
     num_tokens: usize,
     head_dim: usize,
 ) -> TurboQuantBenchReceipt {
@@ -482,6 +660,10 @@ pub fn run_live_turboquant_benchmark(
         keys[pos] = q.clone();
         needle_queries.push(q);
     }
+    let prepared_queries: Vec<TurboQuantPreparedQuery> = needle_queries
+        .iter()
+        .map(|q| TurboQuantPreparedQuery::from_query(q))
+        .collect();
 
     let modes = [
         ("polar3_3.25b", TurboQuantPrecision::Polar3),
@@ -493,6 +675,12 @@ pub fn run_live_turboquant_benchmark(
     let mut profiles = Vec::with_capacity(modes.len());
     let mut all_ok = true;
     let mut recon = Vec::with_capacity(d);
+    let fp16_bytes = (n_toks as f64) * (d as f64) * 2.0;
+    let fp16_mib = ((fp16_bytes / (1024.0 * 1024.0)) * 10_000.0).round() / 10_000.0;
+    let device_name = accel.info().device_name.clone();
+    let mut top_backend = accel.info().backend.clone();
+    let eval_reps: usize = if n_toks >= 2_048 { 8 } else { 4 };
+    let total_timed_queries = (n_needles * eval_reps) as f64;
 
     for (label, prec) in modes {
         let t_enc = Instant::now();
@@ -502,6 +690,10 @@ pub fn run_live_turboquant_benchmark(
             .collect();
         let enc_s = t_enc.elapsed().as_secs_f64().max(1e-9);
         let enc_tps = ((n_toks as f64) / enc_s).round();
+
+        let packed_bytes: usize = compressed.iter().map(TurboQuantVector::packed_bytes).sum();
+        let compressed_mib = (((packed_bytes as f64) / (1024.0 * 1024.0)) * 10_000.0).round() / 10_000.0;
+        let fp16_mib_saved = ((fp16_mib - compressed_mib).max(0.0) * 10_000.0).round() / 10_000.0;
 
         // Measure reconstruction cosine similarity on first 256 tokens
         let cos_sample = n_toks.min(256);
@@ -521,19 +713,22 @@ pub fn run_live_turboquant_benchmark(
         }
         let mean_cos = ((cos_sum / cos_sample as f64) * 10_000.0).round() / 10_000.0;
 
-        // Measure inner-product error & needle recall
-        let t_score = Instant::now();
+        let packed_keys = PackedTurboQuantKeys::from_vectors(&compressed);
+
+        // Prime GPU key cache once (matching steady-state decode on a GPU-resident KV archive)
+        // and verify active backend + exact recall & inner-product error on real returned scores.
         let mut recalled = 0usize;
         let mut abs_err_sum = 0.0f64;
         let mut signed_err_sum = 0.0f64;
         let mut pairs = 0usize;
+        let mut used_backend = "rust_rayon_simd";
 
-        for (qi, q) in needle_queries.iter().enumerate() {
-            let pq = TurboQuantPreparedQuery::from_query(q);
+        for (qi, (q, pq)) in needle_queries.iter().zip(prepared_queries.iter()).enumerate() {
+            let (scores, backend_tag) = accel.score_turboquant(pq, &packed_keys);
+            used_backend = backend_tag;
             let mut best_pos = 0usize;
             let mut best_score = f32::NEG_INFINITY;
-            for (pos, cq) in compressed.iter().enumerate() {
-                let est = cq.dot_prepared_query(&pq);
+            for (pos, &est) in scores.iter().enumerate() {
                 if est > best_score {
                     best_score = est;
                     best_pos = pos;
@@ -550,10 +745,44 @@ pub fn run_live_turboquant_benchmark(
                 recalled += 1;
             }
         }
-        let score_s = t_score.elapsed().as_secs_f64().max(1e-9);
-        let qps = ((n_needles as f64) / score_s * 10.0).round() / 10.0;
-        let recall_pct = (((recalled as f64) / (n_needles as f64)) * 100.0 * 10.0).round() / 10.0;
+        top_backend = used_backend.to_string();
 
+        // Honest head-to-head timing across identical steady-state queries on CPU vs active accelerator.
+        let t_cpu = Instant::now();
+        let mut cpu_checksum = 0.0f32;
+        for _ in 0..eval_reps {
+            for pq in &prepared_queries {
+                let sc = packed_keys.score_cpu(pq);
+                if let Some(&first) = sc.first() {
+                    cpu_checksum += first;
+                }
+            }
+        }
+        let cpu_s = t_cpu.elapsed().as_secs_f64().max(1e-9);
+        let cpu_qps = ((total_timed_queries / cpu_s) * 10.0).round() / 10.0;
+        let _ = std::hint::black_box(cpu_checksum);
+
+        let (active_qps, gpu_speedup_x) = if used_backend != "rust_rayon_simd" {
+            let t_gpu = Instant::now();
+            let mut gpu_checksum = 0.0f32;
+            for _ in 0..eval_reps {
+                for pq in &prepared_queries {
+                    let (sc, _) = accel.score_turboquant(pq, &packed_keys);
+                    if let Some(&first) = sc.first() {
+                        gpu_checksum += first;
+                    }
+                }
+            }
+            let gpu_s = t_gpu.elapsed().as_secs_f64().max(1e-9);
+            let _ = std::hint::black_box(gpu_checksum);
+            let qps = ((total_timed_queries / gpu_s) * 10.0).round() / 10.0;
+            let spd = ((cpu_s / gpu_s) * 100.0).round() / 100.0;
+            (qps, spd)
+        } else {
+            (cpu_qps, 1.0)
+        };
+
+        let recall_pct = (((recalled as f64) / (n_needles as f64)) * 100.0 * 10.0).round() / 10.0;
         if recalled != n_needles || mean_cos < 0.96 {
             all_ok = false;
         }
@@ -568,19 +797,60 @@ pub fn run_live_turboquant_benchmark(
             mean_abs_dot_error: ((abs_err_sum / pairs.max(1) as f64) * 1000.0).round() / 1000.0,
             mean_signed_dot_bias: ((signed_err_sum / pairs.max(1) as f64) * 1000.0).round() / 1000.0,
             encode_tokens_per_sec: enc_tps,
-            score_queries_per_sec: qps,
+            score_queries_per_sec: active_qps,
             top1_needle_recall_pct: recall_pct,
+            accelerator_backend: used_backend.to_string(),
+            device_name: device_name.clone(),
+            fp16_mib,
+            compressed_mib,
+            fp16_mib_saved,
+            cpu_score_queries_per_sec: cpu_qps,
+            gpu_speedup_x,
         });
     }
+
+    let primary_p3 = profiles.first();
+    let summary_compressed_mib = primary_p3.map(|p| p.compressed_mib).unwrap_or(0.0);
+    let summary_saved_mib = primary_p3.map(|p| p.fp16_mib_saved).unwrap_or(0.0);
+    let mean_cpu_qps = if profiles.is_empty() {
+        0.0
+    } else {
+        ((profiles.iter().map(|p| p.cpu_score_queries_per_sec).sum::<f64>()
+            / profiles.len() as f64)
+            * 10.0)
+            .round()
+            / 10.0
+    };
+    let best_speedup = profiles
+        .iter()
+        .map(|p| p.gpu_speedup_x)
+        .fold(1.0f64, f64::max);
 
     TurboQuantBenchReceipt {
         ok: all_ok,
         tokens_benchmarked: n_toks,
         head_dim: d,
         outlier_channel_magnitude: outlier_mag,
+        accelerator_backend: top_backend,
+        device_name,
+        fp16_mib,
+        compressed_mib: summary_compressed_mib,
+        fp16_mib_saved: summary_saved_mib,
+        cpu_score_queries_per_sec: mean_cpu_qps,
+        gpu_speedup_x: best_speedup,
         profiles,
         completed_at_utc: crate::utc_now(),
     }
+}
+
+/// Runs a live TurboQuant benchmark across all 4 modes (`Polar3`, `Polar4`, `Turbo3Qjl`,
+/// `Turbo4Qjl`) using auto-detected hardware acceleration (CUDA PTX / Apple Metal / Rayon SIMD).
+pub fn run_live_turboquant_benchmark(
+    num_tokens: usize,
+    head_dim: usize,
+) -> TurboQuantBenchReceipt {
+    let mut accel = HorizonQBoxAccelerator::auto_detect(true);
+    run_live_turboquant_benchmark_with_accel(&mut accel, num_tokens, head_dim)
 }
 
 #[cfg(test)]
@@ -617,5 +887,121 @@ mod tests {
         assert_eq!(t4.top1_needle_recall_pct, 100.0);
         // Unbiased QJL residual should keep mean abs dot error smaller than raw Polar3/4
         assert!(t4.mean_abs_dot_error <= p4.mean_abs_dot_error + 0.5);
+    }
+
+    #[test]
+    fn packed_turboquant_keys_cpu_matches_dot_prepared_query_for_all_precisions() {
+        let d = 128usize;
+        let q: Vec<f32> = (0..d).map(|i| ((i as f32) * 0.17).sin() * 1.3).collect();
+        let pq = TurboQuantPreparedQuery::from_query(&q);
+        let raw_keys: Vec<Vec<f32>> = (0..48)
+            .map(|k| {
+                (0..d)
+                    .map(|j| {
+                        let base = (((k * 13 + j * 7) as f32) * 0.11).cos() * 0.9;
+                        if j == 0 || j == 17 { base * 20.0 } else { base }
+                    })
+                    .collect()
+            })
+            .collect();
+
+        for prec in [
+            TurboQuantPrecision::Polar3,
+            TurboQuantPrecision::Polar4,
+            TurboQuantPrecision::Turbo3Qjl,
+            TurboQuantPrecision::Turbo4Qjl,
+        ] {
+            let vecs: Vec<TurboQuantVector> = raw_keys
+                .iter()
+                .map(|k| TurboQuantVector::quantize(k, prec))
+                .collect();
+            let packed = PackedTurboQuantKeys::from_vectors(&vecs);
+            let scores = packed.score_cpu(&pq);
+            assert_eq!(scores.len(), vecs.len());
+            for (i, (v, &s)) in vecs.iter().zip(scores.iter()).enumerate() {
+                let ref_s = v.dot_prepared_query(&pq);
+                assert!(
+                    (ref_s - s).abs() < 1e-4,
+                    "PackedTurboQuantKeys CPU mismatch for {prec:?} key {i}: {ref_s} vs {s}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn live_turboquant_benchmark_with_gpu_accel_verifies_parity_and_100pct_recall() {
+        let mut accel = HorizonQBoxAccelerator::auto_detect(true);
+        let receipt = run_live_turboquant_benchmark_with_accel(&mut accel, 4_096, 128);
+        assert!(receipt.ok, "TurboQuant GPU benchmark failed: {receipt:?}");
+        assert_eq!(receipt.profiles.len(), 4);
+        assert!(receipt.fp16_mib > 0.9);
+        assert!(receipt.fp16_mib_saved > 0.7);
+        assert!(receipt.compressed_mib < receipt.fp16_mib);
+        for p in &receipt.profiles {
+            assert_eq!(
+                p.top1_needle_recall_pct, 100.0,
+                "Expected 100% recall on {}",
+                p.profile
+            );
+            assert!(p.fp16_mib_saved > 0.0);
+        }
+        // Explicitly verify GPU vs CPU parity across all 4 precisions on 512 keys (above 256 threshold)
+        let d = 128usize;
+        let q: Vec<f32> = (0..d).map(|i| ((i as f32) * 0.21).cos() * 1.1).collect();
+        let pq = TurboQuantPreparedQuery::from_query(&q);
+        let raw_keys: Vec<Vec<f32>> = (0..512)
+            .map(|k| {
+                (0..d)
+                    .map(|j| (((k * 19 + j * 5) as f32) * 0.07).sin() * 1.5)
+                    .collect()
+            })
+            .collect();
+        for prec in [
+            TurboQuantPrecision::Polar3,
+            TurboQuantPrecision::Polar4,
+            TurboQuantPrecision::Turbo3Qjl,
+            TurboQuantPrecision::Turbo4Qjl,
+        ] {
+            let vecs: Vec<TurboQuantVector> = raw_keys
+                .iter()
+                .map(|k| TurboQuantVector::quantize(k, prec))
+                .collect();
+            let packed = PackedTurboQuantKeys::from_vectors(&vecs);
+            let cpu = packed.score_cpu(&pq);
+            let (gpu, backend) = accel.score_turboquant(&pq, &packed);
+            assert_eq!(gpu.len(), cpu.len());
+            assert_eq!(backend, accel.info().backend);
+            for i in 0..cpu.len() {
+                let diff = (cpu[i] - gpu[i]).abs();
+                assert!(
+                    diff < 1e-3,
+                    "TurboQuant {prec:?} parity mismatch at key {i} on {backend}: cpu={} gpu={} diff={diff}",
+                    cpu[i],
+                    gpu[i]
+                );
+            }
+        }
+        println!(
+            "TURBOQUANT_GPU_RECEIPT backend={} device={} fp16_mib={:.4} compressed_mib={:.4} saved_mib={:.4} best_speedup={:.2}x cpu_qps={:.1}",
+            receipt.accelerator_backend,
+            receipt.device_name,
+            receipt.fp16_mib,
+            receipt.compressed_mib,
+            receipt.fp16_mib_saved,
+            receipt.gpu_speedup_x,
+            receipt.cpu_score_queries_per_sec,
+        );
+        for p in &receipt.profiles {
+            println!(
+                "  profile={} ratio={:.2}x cos={:.4} recall={:.0}% cpu_qps={:.1} gpu_qps={:.1} speedup={:.2}x",
+                p.profile,
+                p.compression_ratio_vs_fp16,
+                p.mean_cosine_similarity,
+                p.top1_needle_recall_pct,
+                p.cpu_score_queries_per_sec,
+                p.score_queries_per_sec,
+                p.gpu_speedup_x
+            );
+        }
     }
 }

@@ -49,6 +49,13 @@ pub(super) async fn persist_patrol_state_async(st: &DaemonState, serialized: Str
 /// True ONLY when Hub GPU telemetry reports a real physical GPU with at least one non-zero
 /// live reading (temperature, free VRAM, or external VRAM). Rejects `0°C / 0 MiB` sensor stalls
 /// and timeout fallback snapshots before any WDDM spill or auto-yield decision can fire.
+/// True when a peer's RPC tunnel error is an intentional GPU reservation for a warm/JIT local
+/// OpenAI model rather than a crashed loopback `rpc-server`. Patrol must NOT fire
+/// `heal_loopback_rpc` restart storms against intentionally reserved peers.
+pub(crate) fn is_intentional_rpc_reservation(err: Option<&str>) -> bool {
+    matches!(err.map(str::trim), Some("peer_gpu_reserved_for_idle_model"))
+}
+
 pub(crate) fn has_valid_hub_gpu_telemetry(
     total_vram_mib: u64,
     gpu_temp_c: u32,
@@ -129,6 +136,30 @@ pub(crate) fn should_execute_auto_yield_local_gpu(
         ));
     }
     Ok(is_thermal)
+}
+
+/// Validates whether `auto_resume_local_gpu` may clear Yield Local GPU and re-admit the Hub GPU.
+/// Refuses to resume while an external co-tenant still owns `>= 2048 MiB` VRAM or `wddm_spill_risk`
+/// is active, eliminating 60-second yield/resume ping-pong flaps during cool idle external workloads.
+pub(crate) fn should_execute_auto_resume_local_gpu(
+    gpu_temp_c: u32,
+    resume_c: u32,
+    external_vram_mib: u64,
+    wddm_spill_risk: bool,
+) -> Result<(), String> {
+    if wddm_spill_risk || external_vram_mib >= 2_048 {
+        return Err(format!(
+            "Deferred auto_resume_local_gpu: external co-tenant still occupies {} MiB VRAM (wddm_spill_risk={}); keeping Hub GPU yielded.",
+            external_vram_mib, wddm_spill_risk
+        ));
+    }
+    if gpu_temp_c > resume_c {
+        return Err(format!(
+            "Deferred auto_resume_local_gpu: Hub GPU still at {}°C (> {}°C resume threshold).",
+            gpu_temp_c, resume_c
+        ));
+    }
+    Ok(())
 }
 
 /// Evaluates Windows peer WDDM pressure without double-counting the 15% polite VRAM cap
@@ -293,6 +324,22 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
             p.node.usable_vram_mib,
             p.node.total_vram_or_uma_mib,
         );
+        let actionable_rpc_err = p
+            .last_rpc_tunnel_error
+            .as_deref()
+            .filter(|e| !is_intentional_rpc_reservation(Some(*e)))
+            .map(str::to_string);
+        let actionable_agg_err = p
+            .last_tunnel_error
+            .as_deref()
+            .filter(|e| {
+                p.last_http_tunnel_error.is_none() && !is_intentional_rpc_reservation(Some(*e))
+            })
+            .map(str::to_string);
+        let peer_healthy = actionable_rpc_err.is_none()
+            && (p.last_tunnel_error.is_none()
+                || p.last_http_tunnel_error.is_some()
+                || is_intentional_rpc_reservation(p.last_tunnel_error.as_deref()));
         observations.push(EndpointPatrolObservation {
             node_id: p.node.node_id.clone(),
             role: "peer".to_string(),
@@ -302,8 +349,7 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
             } else {
                 p.connection_route.clone()
             },
-            healthy: p.last_rpc_tunnel_error.is_none()
-                && (p.last_tunnel_error.is_none() || p.last_http_tunnel_error.is_some()),
+            healthy: peer_healthy,
             auth_verified: p.auth_verified,
             rtt_ms: p.node.rtt_ms,
             link_gbps: p.node.link_bandwidth_gbps,
@@ -320,11 +366,10 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
             ),
             disk_free_gb: disk_free,
             has_deep_inventory: p.system_inventory.is_some(),
-            // The aggregate field also includes HTTP-only failures. Restarting
-            // the tensor server cannot repair a separate HTTP endpoint.
-            last_tunnel_error: p.last_rpc_tunnel_error.clone().or_else(|| {
-                p.last_tunnel_error.clone().filter(|_| p.last_http_tunnel_error.is_none())
-            }),
+            // Exclude HTTP-only failures and intentional `peer_gpu_reserved_for_idle_model`
+            // reservations so patrol never enters a `heal_loopback_rpc` restart loop on a peer
+            // cleanly serving a warm local OpenAI model over encrypted HTTP.
+            last_tunnel_error: actionable_rpc_err.or(actionable_agg_err),
         });
     }
 
@@ -652,20 +697,35 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
                 }
             }
             "auto_resume_local_gpu" => {
-                if let Ok(mut y) = st.yield_state.lock() {
-                    y.enabled = false;
-                    y.reason = format!("autopilot_cooled_resume_{}C", tel.gpu_temp_c);
-                    y.enabled_at_utc = None;
+                let resume_c = st
+                    .patrol
+                    .lock()
+                    .map(|p| p.thresholds.thermal_resume_c)
+                    .unwrap_or(65);
+                match should_execute_auto_resume_local_gpu(
+                    tel.gpu_temp_c,
+                    resume_c,
+                    tel.external_vram_mib,
+                    tel.wddm_spill_risk,
+                ) {
+                    Err(msg) => (false, msg, b.variational_free_energy),
+                    Ok(()) => {
+                        if let Ok(mut y) = st.yield_state.lock() {
+                            y.enabled = false;
+                            y.reason = format!("autopilot_cooled_resume_{}C", tel.gpu_temp_c);
+                            y.enabled_at_utc = None;
+                        }
+                        if let Ok(mut p) = st.patrol.lock() {
+                            p.hub_yield_active = false;
+                            p.hub_auto_yielded_by_operator = false;
+                        }
+                        (
+                            true,
+                            format!("Hub cooled to {}°C with external VRAM clear: automatically resumed local Hub GPU in hybrid pool.", tel.gpu_temp_c),
+                            0.0,
+                        )
+                    }
                 }
-                if let Ok(mut p) = st.patrol.lock() {
-                    p.hub_yield_active = false;
-                    p.hub_auto_yielded_by_operator = false;
-                }
-                (
-                    true,
-                    format!("Hub cooled to {}°C: automatically resumed local Hub GPU in hybrid pool.", tel.gpu_temp_c),
-                    0.0,
-                )
             }
             "retire_idle_workers" => {
                 let has_leases = st
@@ -900,7 +960,8 @@ pub(crate) fn compute_live_standby_failover(st: &DaemonState) -> Value {
             usable_vram_mib: p.node.usable_vram_mib,
             link_gbps: p.node.link_bandwidth_gbps,
             rtt_ms: p.node.rtt_ms,
-            healthy: p.last_tunnel_error.is_none(),
+            healthy: p.last_tunnel_error.is_none()
+                || is_intentional_rpc_reservation(p.last_tunnel_error.as_deref()),
             auth_verified: p.auth_verified,
             auto_start_installed: p
                 .system_inventory
@@ -979,6 +1040,125 @@ mod peer_flush_guard_tests {
         // Critical overheat (>= 80C) -> ALWAYS allow flush immediately even if busy!
         assert!(!should_defer_peer_thermal_flush(2, Some(0), 80, 80));
         assert!(!should_defer_peer_thermal_flush(0, Some(1), 84, 80));
+    }
+
+    #[test]
+    fn intentional_rpc_reservation_does_not_trigger_heal_loopback_rpc() {
+        assert!(is_intentional_rpc_reservation(Some(
+            "peer_gpu_reserved_for_idle_model"
+        )));
+        assert!(!is_intentional_rpc_reservation(Some(
+            "local_rpc_connect_failed"
+        )));
+        assert!(!is_intentional_rpc_reservation(None));
+
+        let mut engine = SystemOwnerPatrolEngine::default();
+        let reserved_obs = EndpointPatrolObservation {
+            node_id: "peer-warm-http".to_string(),
+            role: "peer".to_string(),
+            os_family: "windows".to_string(),
+            connection_route: "direct_ethernet".to_string(),
+            healthy: true,
+            auth_verified: true,
+            rtt_ms: 0.8,
+            link_gbps: 1.0,
+            quic_lost_packets: 0,
+            gpu_temp_c: 44,
+            usable_vram_mib: 6_273,
+            total_vram_mib: 24_576,
+            wddm_spill_risk: false,
+            pcie_downgraded: false,
+            disk_free_gb: Some(120.0),
+            has_deep_inventory: true,
+            last_tunnel_error: None,
+        };
+        let beliefs = engine.evaluate_patrol_cycle(&[reserved_obs], 1_798_500_000);
+        assert_eq!(beliefs.len(), 1);
+        assert_eq!(beliefs[0].recommended_action, "none");
+
+        // Real crashed loopback RPC tunnel MUST still propose heal_loopback_rpc
+        let fault_obs = EndpointPatrolObservation {
+            node_id: "peer-dead-rpc".to_string(),
+            role: "peer".to_string(),
+            os_family: "windows".to_string(),
+            connection_route: "direct_ethernet".to_string(),
+            healthy: false,
+            auth_verified: true,
+            rtt_ms: 0.8,
+            link_gbps: 1.0,
+            quic_lost_packets: 0,
+            gpu_temp_c: 40,
+            usable_vram_mib: 20_000,
+            total_vram_mib: 24_576,
+            wddm_spill_risk: false,
+            pcie_downgraded: false,
+            disk_free_gb: Some(120.0),
+            has_deep_inventory: true,
+            last_tunnel_error: Some("local_rpc_connect_failed".to_string()),
+        };
+        let fault_beliefs = engine.evaluate_patrol_cycle(&[fault_obs], 1_798_500_020);
+        assert_eq!(fault_beliefs.len(), 1);
+        assert_eq!(fault_beliefs[0].recommended_action, "heal_loopback_rpc");
+    }
+
+    #[test]
+    fn auto_resume_local_gpu_never_flaps_while_external_cotenant_holds_vram() {
+        let mut engine = SystemOwnerPatrolEngine {
+            hub_yield_active: true,
+            hub_auto_yielded_by_operator: true,
+            hub_external_training: false,
+            healthy_remote_peer_count: 2,
+            ..Default::default()
+        };
+
+        // Cool 44°C Hub GPU, but an external co-tenant still occupies 20.8 GiB (`wddm_spill_risk=true`)
+        let busy_obs = EndpointPatrolObservation {
+            node_id: "rmnode-hub".to_string(),
+            role: "hub".to_string(),
+            os_family: "windows".to_string(),
+            connection_route: "local".to_string(),
+            healthy: true,
+            auth_verified: true,
+            rtt_ms: 0.0,
+            link_gbps: 1.0,
+            quic_lost_packets: 0,
+            gpu_temp_c: 44,
+            usable_vram_mib: 1_500,
+            total_vram_mib: 24_564,
+            wddm_spill_risk: true,
+            pcie_downgraded: false,
+            disk_free_gb: Some(250.0),
+            has_deep_inventory: true,
+            last_tunnel_error: None,
+        };
+        let busy_beliefs = engine.evaluate_patrol_cycle(&[busy_obs], 1_798_560_000);
+        assert_eq!(busy_beliefs[0].recommended_action, "none");
+        assert!(should_execute_auto_resume_local_gpu(44, 65, 20_817, true).is_err());
+        assert!(should_execute_auto_resume_local_gpu(44, 65, 20_817, false).is_err());
+
+        // Once the external co-tenant exits (`wddm_spill_risk=false`, low external VRAM), resume cleanly!
+        let clear_obs = EndpointPatrolObservation {
+            node_id: "rmnode-hub".to_string(),
+            role: "hub".to_string(),
+            os_family: "windows".to_string(),
+            connection_route: "local".to_string(),
+            healthy: true,
+            auth_verified: true,
+            rtt_ms: 0.0,
+            link_gbps: 1.0,
+            quic_lost_packets: 0,
+            gpu_temp_c: 44,
+            usable_vram_mib: 20_500,
+            total_vram_mib: 24_564,
+            wddm_spill_risk: false,
+            pcie_downgraded: false,
+            disk_free_gb: Some(250.0),
+            has_deep_inventory: true,
+            last_tunnel_error: None,
+        };
+        let clear_beliefs = engine.evaluate_patrol_cycle(&[clear_obs], 1_798_560_060);
+        assert_eq!(clear_beliefs[0].recommended_action, "auto_resume_local_gpu");
+        assert!(should_execute_auto_resume_local_gpu(44, 65, 900, false).is_ok());
     }
 }
 

@@ -145,6 +145,8 @@ pub fn run_cleanroom_repo_audit_with_allowed_repo(
             "CODE_OF_CONDUCT.md",
             "DCO.md",
             "NOTICE",
+            "Dockerfile",
+            "server.json",
             ".gitignore",
         ] {
             let p = root.join(root_file);
@@ -177,7 +179,10 @@ pub fn run_cleanroom_repo_audit_with_allowed_repo(
                 | "rb"
                 | "json"
                 | "cff"
-        ) || matches!(fname, "NOTICE" | "LICENSE" | ".gitignore" | ".gitattributes" | ".editorconfig");
+        ) || matches!(
+            fname,
+            "NOTICE" | "LICENSE" | "Dockerfile" | ".gitignore" | ".gitattributes" | ".editorconfig"
+        );
         if !allowed_file {
             continue;
         }

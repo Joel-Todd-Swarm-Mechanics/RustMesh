@@ -348,7 +348,7 @@ pub fn responsive_cols(available_width: f32, min_card_width: f32, max_cols: usiz
 /// Human-friendly priority/lane label (replaces raw snake_case enum tokens in live activity feeds).
 pub fn humanize_lane_label(raw: &str) -> String {
     match raw.trim() {
-        "tier0_realtime" | "tier0_realtime_ivie" => "Tier-0 Realtime".to_string(),
+        "tier0_realtime" => "Tier-0 Realtime".to_string(),
         "tier1_foreground" | "tier1_foreground_project" => "Tier-1 Interactive".to_string(),
         "tier2_background" | "tier2_background_batch" => "Tier-2 Batch".to_string(),
         "" => "Standard".to_string(),

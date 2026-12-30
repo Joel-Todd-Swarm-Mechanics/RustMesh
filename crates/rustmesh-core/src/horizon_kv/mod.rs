@@ -30,8 +30,9 @@ pub use qbox::{
 };
 pub use turboquant::{
     polar_rotate_tile_64, polar_unrotate_tile_64, run_live_turboquant_benchmark,
-    TurboQuantBenchReceipt, TurboQuantPrecision, TurboQuantPreparedQuery,
-    TurboQuantProfileMetrics, TurboQuantTile, TurboQuantVector, TURBOQUANT_TILE,
+    run_live_turboquant_benchmark_with_accel, PackedTurboQuantKeys, TurboQuantBenchReceipt,
+    TurboQuantPrecision, TurboQuantPreparedQuery, TurboQuantProfileMetrics, TurboQuantTile,
+    TurboQuantVector, TURBOQUANT_TILE,
 };
 
 /// Configuration for a HorizonKV `O(1)`-VRAM + Direct-IO NVMe `L4` attention session.

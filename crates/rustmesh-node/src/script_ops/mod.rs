@@ -198,6 +198,19 @@ pub fn loopback_http_json(
     body: Option<&str>,
     timeout_ms: u64,
 ) -> Result<(u16, Value), String> {
+    loopback_http_json_with_token(method, host_port, path, body, timeout_ms, None)
+}
+
+/// Zero-dependency blocking loopback HTTP/1.1 helper (`GET` / `POST`) with optional
+/// `Authorization: Bearer` RBAC token forwarding and keep-alive connection pooling.
+pub fn loopback_http_json_with_token(
+    method: &str,
+    host_port: &str,
+    path: &str,
+    body: Option<&str>,
+    timeout_ms: u64,
+    bearer_token: Option<&str>,
+) -> Result<(u16, Value), String> {
     let clean_hp = host_port
         .trim()
         .trim_start_matches("http://")
@@ -210,14 +223,22 @@ pub fn loopback_http_json(
         .ok_or_else(|| format!("Invalid host:port '{clean_hp}'"))?;
     let timeout = Duration::from_millis(timeout_ms.clamp(100, 300_000));
 
+    let auth_header = bearer_token
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && !t.contains('\r') && !t.contains('\n'))
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
+
     let payload = body.unwrap_or("");
     let req = if method == "POST" {
         format!(
-            "POST {path} HTTP/1.1\r\nHost: {clean_hp}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{payload}",
+            "POST {path} HTTP/1.1\r\nHost: {clean_hp}\r\n{auth_header}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{payload}",
             payload.len()
         )
     } else {
-        format!("GET {path} HTTP/1.1\r\nHost: {clean_hp}\r\nConnection: keep-alive\r\n\r\n")
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: {clean_hp}\r\n{auth_header}Connection: keep-alive\r\n\r\n"
+        )
     };
 
     // Fast path: reuse an idle keep-alive socket; seamlessly reconnect once if the server closed it.

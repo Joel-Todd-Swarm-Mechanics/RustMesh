@@ -243,3 +243,310 @@ reduce_prefill:
     st.global.f32 [p_tmp], acc_ub;
     ret;
 }
+
+// Warp-parallel TurboQuant 3-bit PolarQuant (+ optional 1-bit unbiased QJL residual) scorer.
+// 32 lanes (1 warp) per key token, 4 warps (128 threads) per CTA.
+// Each lane processes elements j0 = lane*2 and j1 = lane*2+1 (guaranteed in the same 3-byte group).
+.visible .entry turboquant_score_polar3(
+    .param .u64 q_polar_ptr,
+    .param .u64 q_qjl_ptr,
+    .param .u64 lut_ptr,
+    .param .u64 codes_ptr,
+    .param .u64 rms_ptr,
+    .param .u64 qjl_res_norm_ptr,
+    .param .u64 qjl_signs_ptr,
+    .param .u64 out_scores_ptr,
+    .param .u32 has_qjl,
+    .param .u32 n_tiles,
+    .param .u32 num_keys
+) {
+    .reg .pred p_oob, p_loop, p_qjl, p_res, p_s0, p_s1, p_l0;
+    .reg .u32 tid, ctaid, warp, lane, key_idx, r_has_qjl, r_ntiles, r_nkeys, t;
+    .reg .u32 j0, grp, grp_off, sh0, sh1, b0, b1, b2, acc24, idx0, idx1;
+    .reg .u64 r_qpol, r_qqjl, r_lut, r_codes, r_rms, r_qnorm, r_qsigns, r_out;
+    .reg .u64 p_key_tile_base, p_t, p_tile_flat, p_f4, p_u8, p_coff, p_cbase, p_qoff, p_tmp;
+    .reg .u64 r_signs, r_sh, r_bit;
+    .reg .f32 acc_tot, f_qp0, f_qp1, f_c0, f_c1, f_pol, f_rms, f_res, f_qjl_sc;
+    .reg .f32 f_qq0, f_qq1, f_neg0, f_neg1, f_v0, f_v1, f_qjl_lane, f_shf;
+
+    ld.param.u32 r_has_qjl, [has_qjl];
+    ld.param.u32 r_ntiles, [n_tiles];
+    ld.param.u32 r_nkeys, [num_keys];
+
+    mov.u32 tid, %tid.x;
+    mov.u32 ctaid, %ctaid.x;
+    shr.u32 warp, tid, 5;
+    and.b32 lane, tid, 31;
+    mad.lo.u32 key_idx, ctaid, 4, warp;
+    setp.ge.u32 p_oob, key_idx, r_nkeys;
+    @p_oob ret;
+
+    ld.param.u64 r_qpol, [q_polar_ptr];
+    ld.param.u64 r_qqjl, [q_qjl_ptr];
+    ld.param.u64 r_lut, [lut_ptr];
+    ld.param.u64 r_codes, [codes_ptr];
+    ld.param.u64 r_rms, [rms_ptr];
+    ld.param.u64 r_qnorm, [qjl_res_norm_ptr];
+    ld.param.u64 r_qsigns, [qjl_signs_ptr];
+    ld.param.u64 r_out, [out_scores_ptr];
+
+    shl.b32 j0, lane, 1;
+    shr.u32 grp, lane, 2;
+    mul.lo.u32 grp_off, grp, 3;
+    and.b32 sh0, lane, 3;
+    mul.lo.u32 sh0, sh0, 6;
+    add.u32 sh1, sh0, 3;
+
+    mul.wide.u32 p_key_tile_base, key_idx, r_ntiles;
+    setp.ne.u32 p_qjl, r_has_qjl, 0;
+
+    mov.f32 acc_tot, 0f00000000;
+    mov.u32 t, 0;
+    setp.lt.u32 p_loop, t, r_ntiles;
+    @!p_loop bra reduce_tq_p3;
+
+loop_tq_p3:
+    cvt.u64.u32 p_t, t;
+    add.u64 p_tile_flat, p_key_tile_base, p_t;
+
+    mul.lo.u64 p_coff, p_tile_flat, 24;
+    add.u64 p_cbase, r_codes, p_coff;
+    cvt.u64.u32 p_tmp, grp_off;
+    add.u64 p_cbase, p_cbase, p_tmp;
+
+    ld.global.nc.u8 b0, [p_cbase];
+    add.u64 p_tmp, p_cbase, 1;
+    ld.global.nc.u8 b1, [p_tmp];
+    add.u64 p_tmp, p_cbase, 2;
+    ld.global.nc.u8 b2, [p_tmp];
+
+    shl.b32 b1, b1, 8;
+    shl.b32 b2, b2, 16;
+    or.b32 acc24, b0, b1;
+    or.b32 acc24, acc24, b2;
+
+    shr.u32 idx0, acc24, sh0;
+    and.b32 idx0, idx0, 7;
+    shr.u32 idx1, acc24, sh1;
+    and.b32 idx1, idx1, 7;
+
+    mad.wide.u32 p_tmp, idx0, 4, r_lut;
+    ld.global.nc.f32 f_c0, [p_tmp];
+    mad.wide.u32 p_tmp, idx1, 4, r_lut;
+    ld.global.nc.f32 f_c1, [p_tmp];
+
+    shl.b64 p_qoff, p_t, 8;
+    mad.wide.u32 p_qoff, j0, 4, p_qoff;
+    add.u64 p_tmp, r_qpol, p_qoff;
+    ld.global.nc.f32 f_qp0, [p_tmp];
+    add.u64 p_tmp, p_tmp, 4;
+    ld.global.nc.f32 f_qp1, [p_tmp];
+
+    mul.rn.f32 f_pol, f_qp0, f_c0;
+    fma.rn.f32 f_pol, f_qp1, f_c1, f_pol;
+
+    shl.b64 p_f4, p_tile_flat, 2;
+    add.u64 p_tmp, r_rms, p_f4;
+    ld.global.nc.f32 f_rms, [p_tmp];
+    fma.rn.f32 acc_tot, f_pol, f_rms, acc_tot;
+
+    @!p_qjl bra next_tq_p3;
+    add.u64 p_tmp, r_qnorm, p_f4;
+    ld.global.nc.f32 f_res, [p_tmp];
+    setp.gt.f32 p_res, f_res, 0f00000000;
+    @!p_res bra next_tq_p3;
+
+    shl.b64 p_u8, p_tile_flat, 3;
+    add.u64 p_tmp, r_qsigns, p_u8;
+    ld.global.nc.u64 r_signs, [p_tmp];
+
+    add.u64 p_tmp, r_qqjl, p_qoff;
+    ld.global.nc.f32 f_qq0, [p_tmp];
+    add.u64 p_tmp, p_tmp, 4;
+    ld.global.nc.f32 f_qq1, [p_tmp];
+
+    shr.u64 r_sh, r_signs, j0;
+    and.b64 r_bit, r_sh, 1;
+    setp.ne.u64 p_s0, r_bit, 0;
+    neg.f32 f_neg0, f_qq0;
+    selp.f32 f_v0, f_qq0, f_neg0, p_s0;
+
+    shr.u64 r_sh, r_sh, 1;
+    and.b64 r_bit, r_sh, 1;
+    setp.ne.u64 p_s1, r_bit, 0;
+    neg.f32 f_neg1, f_qq1;
+    selp.f32 f_v1, f_qq1, f_neg1, p_s1;
+
+    add.rn.f32 f_qjl_lane, f_v0, f_v1;
+    mul.rn.f32 f_qjl_sc, f_res, 0f3e206c99;
+    fma.rn.f32 acc_tot, f_qjl_lane, f_qjl_sc, acc_tot;
+
+next_tq_p3:
+    add.u32 t, t, 1;
+    setp.lt.u32 p_loop, t, r_ntiles;
+    @p_loop bra loop_tq_p3;
+
+reduce_tq_p3:
+    shfl.sync.bfly.b32 f_shf, acc_tot, 16, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_tot, 8, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_tot, 4, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_tot, 2, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_tot, 1, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+
+    setp.eq.u32 p_l0, lane, 0;
+    @!p_l0 ret;
+
+    mad.wide.u32 p_tmp, key_idx, 4, r_out;
+    st.global.f32 [p_tmp], acc_tot;
+    ret;
+}
+
+// Warp-parallel TurboQuant 4-bit PolarQuant (+ optional 1-bit unbiased QJL residual) scorer.
+// 32 lanes (1 warp) per key token, 4 warps (128 threads) per CTA.
+// Each lane reads 1 packed byte containing 2 nibbles for j0 = lane*2 and j1 = lane*2+1.
+.visible .entry turboquant_score_polar4(
+    .param .u64 q_polar_ptr,
+    .param .u64 q_qjl_ptr,
+    .param .u64 lut_ptr,
+    .param .u64 codes_ptr,
+    .param .u64 rms_ptr,
+    .param .u64 qjl_res_norm_ptr,
+    .param .u64 qjl_signs_ptr,
+    .param .u64 out_scores_ptr,
+    .param .u32 has_qjl,
+    .param .u32 n_tiles,
+    .param .u32 num_keys
+) {
+    .reg .pred p_oob, p_loop, p_qjl, p_res, p_s0, p_s1, p_l0;
+    .reg .u32 tid, ctaid, warp, lane, key_idx, r_has_qjl, r_ntiles, r_nkeys, t;
+    .reg .u32 j0, b0, idx0, idx1;
+    .reg .u64 r_qpol, r_qqjl, r_lut, r_codes, r_rms, r_qnorm, r_qsigns, r_out;
+    .reg .u64 p_key_tile_base, p_t, p_tile_flat, p_f4, p_u8, p_coff, p_cbase, p_qoff, p_tmp;
+    .reg .u64 r_signs, r_sh, r_bit;
+    .reg .f32 acc_tot, f_qp0, f_qp1, f_c0, f_c1, f_pol, f_rms, f_res, f_qjl_sc;
+    .reg .f32 f_qq0, f_qq1, f_neg0, f_neg1, f_v0, f_v1, f_qjl_lane, f_shf;
+
+    ld.param.u32 r_has_qjl, [has_qjl];
+    ld.param.u32 r_ntiles, [n_tiles];
+    ld.param.u32 r_nkeys, [num_keys];
+
+    mov.u32 tid, %tid.x;
+    mov.u32 ctaid, %ctaid.x;
+    shr.u32 warp, tid, 5;
+    and.b32 lane, tid, 31;
+    mad.lo.u32 key_idx, ctaid, 4, warp;
+    setp.ge.u32 p_oob, key_idx, r_nkeys;
+    @p_oob ret;
+
+    ld.param.u64 r_qpol, [q_polar_ptr];
+    ld.param.u64 r_qqjl, [q_qjl_ptr];
+    ld.param.u64 r_lut, [lut_ptr];
+    ld.param.u64 r_codes, [codes_ptr];
+    ld.param.u64 r_rms, [rms_ptr];
+    ld.param.u64 r_qnorm, [qjl_res_norm_ptr];
+    ld.param.u64 r_qsigns, [qjl_signs_ptr];
+    ld.param.u64 r_out, [out_scores_ptr];
+
+    shl.b32 j0, lane, 1;
+    mul.wide.u32 p_key_tile_base, key_idx, r_ntiles;
+    setp.ne.u32 p_qjl, r_has_qjl, 0;
+
+    mov.f32 acc_tot, 0f00000000;
+    mov.u32 t, 0;
+    setp.lt.u32 p_loop, t, r_ntiles;
+    @!p_loop bra reduce_tq_p4;
+
+loop_tq_p4:
+    cvt.u64.u32 p_t, t;
+    add.u64 p_tile_flat, p_key_tile_base, p_t;
+
+    shl.b64 p_coff, p_tile_flat, 5;
+    add.u64 p_cbase, r_codes, p_coff;
+    cvt.u64.u32 p_tmp, lane;
+    add.u64 p_tmp, p_cbase, p_tmp;
+    ld.global.nc.u8 b0, [p_tmp];
+
+    and.b32 idx0, b0, 15;
+    shr.u32 idx1, b0, 4;
+    and.b32 idx1, idx1, 15;
+
+    mad.wide.u32 p_tmp, idx0, 4, r_lut;
+    ld.global.nc.f32 f_c0, [p_tmp];
+    mad.wide.u32 p_tmp, idx1, 4, r_lut;
+    ld.global.nc.f32 f_c1, [p_tmp];
+
+    shl.b64 p_qoff, p_t, 8;
+    mad.wide.u32 p_qoff, j0, 4, p_qoff;
+    add.u64 p_tmp, r_qpol, p_qoff;
+    ld.global.nc.f32 f_qp0, [p_tmp];
+    add.u64 p_tmp, p_tmp, 4;
+    ld.global.nc.f32 f_qp1, [p_tmp];
+
+    mul.rn.f32 f_pol, f_qp0, f_c0;
+    fma.rn.f32 f_pol, f_qp1, f_c1, f_pol;
+
+    shl.b64 p_f4, p_tile_flat, 2;
+    add.u64 p_tmp, r_rms, p_f4;
+    ld.global.nc.f32 f_rms, [p_tmp];
+    fma.rn.f32 acc_tot, f_pol, f_rms, acc_tot;
+
+    @!p_qjl bra next_tq_p4;
+    add.u64 p_tmp, r_qnorm, p_f4;
+    ld.global.nc.f32 f_res, [p_tmp];
+    setp.gt.f32 p_res, f_res, 0f00000000;
+    @!p_res bra next_tq_p4;
+
+    shl.b64 p_u8, p_tile_flat, 3;
+    add.u64 p_tmp, r_qsigns, p_u8;
+    ld.global.nc.u64 r_signs, [p_tmp];
+
+    add.u64 p_tmp, r_qqjl, p_qoff;
+    ld.global.nc.f32 f_qq0, [p_tmp];
+    add.u64 p_tmp, p_tmp, 4;
+    ld.global.nc.f32 f_qq1, [p_tmp];
+
+    shr.u64 r_sh, r_signs, j0;
+    and.b64 r_bit, r_sh, 1;
+    setp.ne.u64 p_s0, r_bit, 0;
+    neg.f32 f_neg0, f_qq0;
+    selp.f32 f_v0, f_qq0, f_neg0, p_s0;
+
+    shr.u64 r_sh, r_sh, 1;
+    and.b64 r_bit, r_sh, 1;
+    setp.ne.u64 p_s1, r_bit, 0;
+    neg.f32 f_neg1, f_qq1;
+    selp.f32 f_v1, f_qq1, f_neg1, p_s1;
+
+    add.rn.f32 f_qjl_lane, f_v0, f_v1;
+    mul.rn.f32 f_qjl_sc, f_res, 0f3e206c99;
+    fma.rn.f32 acc_tot, f_qjl_lane, f_qjl_sc, acc_tot;
+
+next_tq_p4:
+    add.u32 t, t, 1;
+    setp.lt.u32 p_loop, t, r_ntiles;
+    @p_loop bra loop_tq_p4;
+
+reduce_tq_p4:
+    shfl.sync.bfly.b32 f_shf, acc_tot, 16, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_tot, 8, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_tot, 4, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_tot, 2, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+    shfl.sync.bfly.b32 f_shf, acc_tot, 1, 31, 0xffffffff;
+    add.rn.f32 acc_tot, acc_tot, f_shf;
+
+    setp.eq.u32 p_l0, lane, 0;
+    @!p_l0 ret;
+
+    mad.wide.u32 p_tmp, key_idx, 4, r_out;
+    st.global.f32 [p_tmp], acc_tot;
+    ret;
+}

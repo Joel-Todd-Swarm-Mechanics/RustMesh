@@ -81,8 +81,25 @@ pub struct SoakRunReport {
     pub single_gpu_local: TopologyStats,
     pub two_pc_quic_split: TopologyStats,
     pub multi_gpu_wave: TopologyStats,
+    #[serde(default)]
+    pub cotenant_yield_deferrals: u64,
     pub latest_horizon_receipt: Option<Value>,
     pub issues_detected: Vec<String>,
+}
+
+fn is_polite_cotenant_yield(code: u16, sval: &Value) -> bool {
+    let err = sval.get("error").and_then(Value::as_str).unwrap_or("");
+    if code == 409 {
+        err.starts_with("RPC_PEER_BUSY")
+            || err.starts_with("HUB_GPU_BUSY")
+            || err.starts_with("HUB_GPU_YIELDED")
+            || err.starts_with("VRAM_SAFETY_BLOCK")
+            || err.starts_with("THERMAL_GUARD")
+    } else if code == 502 {
+        err.contains("stopped_by_operator_or_yield")
+    } else {
+        false
+    }
 }
 
 fn discover_models_by_size(daemon: &str) -> Vec<(String, String, f64)> {
@@ -297,6 +314,7 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
         single_gpu_local: TopologyStats::default(),
         two_pc_quic_split: TopologyStats::default(),
         multi_gpu_wave: TopologyStats::default(),
+        cotenant_yield_deferrals: 0,
         latest_horizon_receipt: None,
         issues_detected: Vec::new(),
     };
@@ -417,8 +435,13 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
                     let is_ready = sval.pointer("/worker/ready").and_then(Value::as_bool) == Some(true);
                     if !is_ready {
                         if let Err(e) = wait_for_worker_ready(&daemon, &wid, 60).await {
-                            report.single_gpu_local.record_fail(e.clone());
-                            report.issues_detected.push(e);
+                            if e.contains("stopped_by_operator_or_yield") {
+                                report.cotenant_yield_deferrals += 1;
+                                eprintln!("[soak-runner] Cycle {cycle} single-GPU politely deferred (co-tenant yield): {e}");
+                            } else {
+                                report.single_gpu_local.record_fail(e.clone());
+                                report.issues_detected.push(e);
+                            }
                             stop_all_managed_workers(&daemon);
                             continue;
                         }
@@ -480,6 +503,13 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
                             .record_pass(t0.elapsed().as_millis() as u64, best_tps);
                     }
                 }
+                Ok((code, sval)) if is_polite_cotenant_yield(code, &sval) => {
+                    report.cotenant_yield_deferrals += 1;
+                    eprintln!(
+                        "[soak-runner] Cycle {cycle} single-GPU politely deferred (co-tenant/yield guard active): {}",
+                        sval.get("error").and_then(Value::as_str).unwrap_or("yielded")
+                    );
+                }
                 Ok((code, sval)) => {
                     let msg = format!("Single-GPU spawn HTTP {code}: {sval}");
                     report.single_gpu_local.record_fail(msg.clone());
@@ -505,8 +535,17 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
             .map(|arr| {
                 arr.iter()
                     .filter(|p| {
+                        let warm_empty = p
+                            .pointer("/node/warm_models")
+                            .and_then(Value::as_array)
+                            .is_none_or(Vec::is_empty);
+                        let idle_reqs =
+                            p.get("active_requests").and_then(Value::as_u64).unwrap_or(0) == 0;
                         p.get("stale").and_then(Value::as_bool) != Some(true)
                             && p.get("last_tunnel_error").is_none_or(Value::is_null)
+                            && p.get("last_rpc_tunnel_error").is_none_or(Value::is_null)
+                            && idle_reqs
+                            && warm_empty
                             && p.pointer("/node/interconnect")
                                 .and_then(Value::as_str)
                                 .is_some_and(|ic| ic.contains("wired") || ic.contains("ethernet"))
@@ -538,13 +577,30 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
                 })
                 .to_string();
                 let t0 = Instant::now();
-                match loopback_http_json(
+                let mut spawn_res = loopback_http_json(
                     "POST",
                     &daemon,
                     "/v1/rustmesh/workers/spawn",
                     Some(&spawn_body),
                     240_000,
-                ) {
+                );
+                // If an active co-tenant or transient RPC maintenance guard politely fenced this
+                // peer (`HTTP 409 RPC_PEER_BUSY` / `HUB_GPU_BUSY` / `VRAM_SAFETY_BLOCK`), back off
+                // briefly once and retry before treating it as a polite co-tenant yield.
+                let is_polite_busy = |res: &Result<(u16, Value), String>| -> bool {
+                    matches!(res, Ok((code, sval)) if is_polite_cotenant_yield(*code, sval))
+                };
+                if is_polite_busy(&spawn_res) {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    spawn_res = loopback_http_json(
+                        "POST",
+                        &daemon,
+                        "/v1/rustmesh/workers/spawn",
+                        Some(&spawn_body),
+                        240_000,
+                    );
+                }
+                match spawn_res {
                     Ok((200, sval)) if sval.get("ok").and_then(Value::as_bool) == Some(true) => {
                         let is_ready =
                             sval.pointer("/worker/ready").and_then(Value::as_bool) == Some(true);
@@ -554,9 +610,14 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
                             wait_for_worker_ready(&daemon, &wid, 120).await
                         };
                         if let Err(e) = ready_res {
-                            let msg = format!("Cycle {cycle} 2-PC split readiness failed: {e}");
-                            report.two_pc_quic_split.record_fail(msg.clone());
-                            report.issues_detected.push(msg);
+                            if e.contains("stopped_by_operator_or_yield") {
+                                report.cotenant_yield_deferrals += 1;
+                                eprintln!("[soak-runner] Cycle {cycle} 2-PC split politely deferred (co-tenant yield): {e}");
+                            } else {
+                                let msg = format!("Cycle {cycle} 2-PC split readiness failed: {e}");
+                                report.two_pc_quic_split.record_fail(msg.clone());
+                                report.issues_detected.push(msg);
+                            }
                         } else {
                             let chat = json!({
                                 "model": name,
@@ -606,6 +667,13 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
                                 }
                             }
                         }
+                    }
+                    Ok((code, sval)) if is_polite_cotenant_yield(code, &sval) => {
+                        report.cotenant_yield_deferrals += 1;
+                        eprintln!(
+                            "[soak-runner] Cycle {cycle} 2-PC split politely deferred (co-tenant/RPC guard active): {}",
+                            sval.get("error").and_then(Value::as_str).unwrap_or("busy")
+                        );
                     }
                     Ok((code, sval)) => {
                         let msg = format!("Cycle {cycle} 2-PC split spawn HTTP {code}: {sval}");
@@ -819,4 +887,33 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
         std::process::exit(2);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polite_cotenant_yield_accepts_yield_and_rejects_real_failures() {
+        assert!(is_polite_cotenant_yield(
+            409,
+            &json!({"error": "HUB_GPU_YIELDED: Hub GPU is yielded to external training"})
+        ));
+        assert!(is_polite_cotenant_yield(
+            409,
+            &json!({"error": "RPC_PEER_BUSY: peer owns tunnel"})
+        ));
+        assert!(is_polite_cotenant_yield(
+            502,
+            &json!({"error": "Worker exited before ready: stopped_by_operator_or_yield"})
+        ));
+        assert!(!is_polite_cotenant_yield(
+            502,
+            &json!({"error": "Worker exited before ready: CUDA out of memory"})
+        ));
+        assert!(!is_polite_cotenant_yield(
+            500,
+            &json!({"error": "Internal server error"})
+        ));
+    }
 }

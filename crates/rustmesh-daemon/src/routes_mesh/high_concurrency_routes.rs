@@ -41,13 +41,14 @@ pub(crate) async fn high_concurrency_serve_handler(
             | RealEngineKind::WslSglang
             | RealEngineKind::LlamaServer
             | RealEngineKind::FreeToken
+            | RealEngineKind::Tundra
             | RealEngineKind::WarpGrid
     ) {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({
                 "ok": false,
-                "error": format!("Unsupported high-concurrency engine '{raw_engine}'. Use mistral_rs, mlx_jaccl, wsl_vllm, wsl_sglang, freetoken, warpgrid, or llama_server.")
+                "error": format!("Unsupported high-concurrency engine '{raw_engine}'. Use mistral_rs, mlx_jaccl, wsl_vllm, wsl_sglang, freetoken, tundra, warpgrid, or llama_server.")
             })),
         );
     }

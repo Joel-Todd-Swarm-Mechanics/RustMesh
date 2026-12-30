@@ -1198,6 +1198,8 @@ fn warpgrid_alias_parsing_loopback_command_builder_no_warplink_and_wsl2_path_tra
         false,
         false,
         None,
+        true,
+        Some("v0.2.0"),
         false,
         Some("v0.11.1"),
         true,
@@ -1210,8 +1212,13 @@ fn warpgrid_alias_parsing_loopback_command_builder_no_warplink_and_wsl2_path_tra
         false,
         false,
         false,
+        false,
         true,
     );
+    assert_eq!(discovered["tundra"]["available"], json!(true));
+    assert_eq!(discovered["tundra"]["license"], json!("MIT"));
+    assert_eq!(discovered["tundra"]["installed_version"], json!("v0.2.0"));
+    assert_eq!(discovered["tundra"]["supports_kv_type_select"], json!(true));
     assert_eq!(discovered["warpgrid"]["available"], json!(true));
     assert_eq!(discovered["warpgrid"]["native_binary"], json!(false));
     assert_eq!(discovered["warpgrid"]["wsl2_cuda_bridge_ready"], json!(true));
@@ -1242,10 +1249,13 @@ fn warpgrid_alias_parsing_loopback_command_builder_no_warplink_and_wsl2_path_tra
         false,
         true,
         Some("v0.2.43"),
+        false,
+        None,
         true,
         None,
         false,
         None,
+        false,
         false,
         false,
         false,
@@ -1397,6 +1407,72 @@ fn warpgrid_alias_parsing_loopback_command_builder_no_warplink_and_wsl2_path_tra
     std::env::remove_var("RUSTMESH_WSL_BIN");
     if let Some(v) = prior_wsl {
         std::env::set_var("RUSTMESH_WSL_BIN", v);
+    }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn tundra_v020_ampere_command_builder_kv_type_offload_cvec_and_guards() {
+    let _env_guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    for alias in ["tundra", "tundra_sm86", "tundra_ampere", "wsl_tundra"] {
+        assert_eq!(RealEngineKind::from_str_lossy(alias), RealEngineKind::Tundra);
+    }
+    assert_eq!(RealEngineKind::Tundra.as_str(), "tundra");
+
+    let tmp_dir = std::env::temp_dir().join(format!("rustmesh_tundra_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let fake_tundra = tmp_dir.join(if cfg!(target_os = "windows") {
+        "tundra.exe"
+    } else {
+        "tundra"
+    });
+    let model_gguf = tmp_dir.join("sample-ampere.gguf");
+    let cvec_gguf = tmp_dir.join("sample-cvec.gguf");
+    std::fs::write(&fake_tundra, b"fake").unwrap();
+    std::fs::write(&model_gguf, b"GGUF\x03\x00\x00\x00").unwrap();
+    std::fs::write(&cvec_gguf, b"GGUF\x03\x00\x00\x00").unwrap();
+
+    let prior = std::env::var_os("RUSTMESH_TUNDRA_BIN");
+    std::env::set_var("RUSTMESH_TUNDRA_BIN", &fake_tundra);
+
+    let sup = RealProcessSupervisor::new();
+    let mut req = sample_req("tundra", &model_gguf.to_string_lossy());
+    req.context_tokens = Some(131_072);
+    req.kv_cache_quant = Some("q4_0".into());
+    req.cpu_moe = Some(true);
+    req.spec_type = Some("dflash2".into());
+    req.freetoken_tp_size = Some(2);
+    req.control_vector_path = Some(cvec_gguf.to_string_lossy().to_string());
+    req.control_vector_scale = Some(0.85);
+    req.control_vector_layer_range = Some((1, 39));
+
+    let built = sup
+        .build_launch_command(&req, 11_512)
+        .expect("native tundra command");
+    assert_eq!(built.engine, RealEngineKind::Tundra);
+    assert_eq!(built.base_url, "http://127.0.0.1:11512/v1");
+    assert_eq!(built.args[0], "serve");
+    assert!(built.args.windows(2).any(|w| w == ["--host", "127.0.0.1"]));
+    assert!(built.args.windows(2).any(|w| w == ["--port", "11512"]));
+    assert!(built.args.windows(2).any(|w| w == ["--kv-type", "q4"]));
+    assert!(built.args.windows(2).any(|w| w == ["--offload", "ram"]));
+    assert!(built.args.windows(2).any(|w| w == ["--specdec", "dflash2"]));
+    assert!(built.args.windows(2).any(|w| w == ["--tp", "2"]));
+    assert!(built.args.windows(2).any(|w| w == ["--cvec-layers", "1:39"]));
+
+    // Reject invalid kv_type and RPC peer endpoints cleanly
+    let mut bad_kv = req.clone();
+    bad_kv.kv_cache_quant = Some("bogus_kv".into());
+    assert!(sup.build_launch_command(&bad_kv, 11_513).is_err());
+
+    let mut bad_rpc = req.clone();
+    bad_rpc.rpc_peers = vec!["127.0.0.1:50052".into()];
+    assert!(sup.build_launch_command(&bad_rpc, 11_514).is_err());
+
+    std::env::remove_var("RUSTMESH_TUNDRA_BIN");
+    if let Some(v) = prior {
+        std::env::set_var("RUSTMESH_TUNDRA_BIN", v);
     }
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

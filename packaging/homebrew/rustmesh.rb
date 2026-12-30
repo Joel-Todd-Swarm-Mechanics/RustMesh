@@ -1,7 +1,7 @@
 class Rustmesh < Formula
   desc "Pure-Rust distributed local AI cluster with encrypted QUIC GPU pooling and HorizonKV"
   homepage "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
-  url "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/archive/refs/tags/v2.6.0.tar.gz"
+  url "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/archive/refs/tags/v2.7.0.tar.gz"
   license "Apache-2.0"
   head "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh.git", branch: "main"
 

@@ -2,6 +2,133 @@
 
 use super::*;
 
+/// Lifecycle policy for multimodal vision projectors (`mmproj-*.gguf`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisionLifecycleMode {
+    /// Keep `0.00 GiB` retained vision VRAM on text turns; dynamically spawn an ephemeral
+    /// vision worker on image turns and automatically reap it after idle TTL.
+    #[default]
+    OnDemandZeroVram,
+    /// Pin `--mmproj` on GPU VRAM on the primary worker.
+    PinnedGpu,
+    /// Keep `--mmproj` in host CPU RAM (`--no-mmproj-offload`) to preserve GPU VRAM.
+    CpuOffload,
+    /// Disable automatic vision projector loading.
+    Disabled,
+}
+
+impl VisionLifecycleMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OnDemandZeroVram => "on_demand_zero_vram",
+            Self::PinnedGpu => "pinned_gpu",
+            Self::CpuOffload => "cpu_offload",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "pinned_gpu" | "pin_gpu" | "gpu" | "pinned" => Self::PinnedGpu,
+            "cpu_offload" | "cpu" | "no_mmproj_offload" => Self::CpuOffload,
+            "disabled" | "off" | "none" => Self::Disabled,
+            _ => Self::OnDemandZeroVram,
+        }
+    }
+}
+
+fn is_family_name_token(tok: &str) -> bool {
+    tok.chars().take_while(|c| c.is_ascii_alphabetic()).count() >= 3
+}
+
+fn is_param_size_token(tok: &str) -> bool {
+    tok.ends_with('b')
+        && tok.len() >= 2
+        && tok.chars().next().is_some_and(|c| c.is_ascii_digit())
+}
+
+/// Deterministically pairs a local GGUF target model with a matching multimodal vision projector
+/// (`mmproj*.gguf` / `*-mmproj*.gguf`) using dynamic filename-token matching (zero hardcoded model
+/// slugs), preferring exact family + size matches and higher-precision projectors (`bf16`/`f16`/`q8_0`).
+pub fn auto_match_vision_mmproj(
+    target_model_file: &str,
+    available_files: &[String],
+) -> Option<String> {
+    let target_leaf = crate::cross_os_file_name(target_model_file);
+    let target_lower = target_leaf.to_ascii_lowercase();
+    if target_lower.is_empty() || is_sidecar_drafter_or_projector_filename(&target_lower) {
+        return None;
+    }
+    let target_tokens = normalized_model_family_tokens(&target_lower);
+    if target_tokens.is_empty() {
+        return None;
+    }
+    let target_has_family = target_tokens.iter().any(|t| is_family_name_token(t));
+    let target_sizes: Vec<&String> = target_tokens
+        .iter()
+        .filter(|t| is_param_size_token(t))
+        .collect();
+
+    let target_full_lower = target_model_file.trim().to_ascii_lowercase();
+    let mut best: Option<(&String, usize)> = None;
+
+    for cand in available_files {
+        let cand_full_lower = cand.trim().to_ascii_lowercase();
+        let cand_leaf = crate::cross_os_file_name(cand).to_ascii_lowercase();
+        if cand_leaf.is_empty()
+            || cand_leaf == target_lower
+            || cand_full_lower == target_full_lower
+            || !cand_leaf.ends_with(".gguf")
+            || !cand_leaf.contains("mmproj")
+        {
+            continue;
+        }
+        let cand_tokens = normalized_model_family_tokens(&cand_leaf);
+        if cand_tokens.is_empty() {
+            continue;
+        }
+        let shared: Vec<&String> = target_tokens
+            .iter()
+            .filter(|tok| cand_tokens.iter().any(|ct| ct == *tok))
+            .collect();
+        if shared.is_empty() {
+            continue;
+        }
+        let cand_has_family = cand_tokens.iter().any(|t| is_family_name_token(t));
+        let family_matches = shared.iter().filter(|t| is_family_name_token(t)).count();
+        if target_has_family && cand_has_family && family_matches == 0 {
+            continue;
+        }
+        let cand_sizes: Vec<&String> = cand_tokens
+            .iter()
+            .filter(|t| is_param_size_token(t))
+            .collect();
+        let size_matches = shared.iter().filter(|t| is_param_size_token(t)).count();
+        if !target_sizes.is_empty() && !cand_sizes.is_empty() && size_matches == 0 {
+            continue;
+        }
+        let other_matches = shared
+            .len()
+            .saturating_sub(family_matches + size_matches);
+        let precision_bonus = if cand_leaf.contains("bf16") {
+            3
+        } else if cand_leaf.contains("f16") || cand_leaf.contains("fp16") || cand_leaf.contains("f32") {
+            2
+        } else if cand_leaf.contains("q8_0") || cand_leaf.contains("q8") {
+            1
+        } else {
+            0
+        };
+        let total_score =
+            family_matches * 10 + size_matches * 8 + other_matches * 4 + precision_bonus;
+        if best.map(|(_, b)| total_score > b).unwrap_or(true) {
+            best = Some((cand, total_score));
+        }
+    }
+    best.map(|(f, _)| f.clone())
+}
+
 /// Deterministically pairs a local GGUF target model with a matching speculative drafter
 /// (`DFlash2` / `Sagittarius-A` block-diffusion, `MTP-2` `mtp-*.gguf`, `EAGLE-3`, or `DSpark`)
 /// present in the same directory/catalog, while excluding `mmproj` vision projectors and self-matches.
@@ -97,6 +224,7 @@ fn normalized_model_family_tokens(lower: &str) -> Vec<String> {
             && !matches!(
                 tok,
                 "gguf"
+                    | "mmproj"
                     | "mtp"
                     | "dflash"
                     | "dflash2"
@@ -1286,6 +1414,62 @@ pub fn evaluate_single_probe_speculative_health(
         disable_reason,
         measured_at_epoch_s,
     })
+}
+
+#[cfg(test)]
+mod vision_mmproj_tests {
+    use super::*;
+
+    #[test]
+    fn auto_match_vision_mmproj_matches_family_prefers_high_precision_and_rejects_mismatches() {
+        let catalog = vec![
+            "Alpha4-26B-A4B-IQ4_XS.gguf".to_string(),
+            "mmproj-Alpha4-26B-A4B-Q8_0.gguf".to_string(),
+            "mmproj-Alpha4-26B-A4B-BF16.gguf".to_string(),
+            "mmproj-Beta2-26B-BF16.gguf".to_string(),
+            "mmproj-Alpha4-70B-BF16.gguf".to_string(),
+            "Gamma3-8B-Q4_K_M.gguf".to_string(),
+            "Gamma3-mmproj-F16.gguf".to_string(),
+        ];
+
+        // Prefers exact family + size + highest precision (BF16 over Q8_0)
+        assert_eq!(
+            auto_match_vision_mmproj("Alpha4-26B-A4B-IQ4_XS.gguf", &catalog).as_deref(),
+            Some("mmproj-Alpha4-26B-A4B-BF16.gguf")
+        );
+
+        // Matches family-shared projector without size token
+        assert_eq!(
+            auto_match_vision_mmproj("Gamma3-8B-Q4_K_M.gguf", &catalog).as_deref(),
+            Some("Gamma3-mmproj-F16.gguf")
+        );
+
+        // Rejects mismatched family even when size token ("26b") collides
+        assert_eq!(
+            auto_match_vision_mmproj("Delta9-26B-Q4_K_M.gguf", &catalog),
+            None
+        );
+
+        // Rejects self-match when target is already an mmproj or drafter
+        assert_eq!(
+            auto_match_vision_mmproj("mmproj-Alpha4-26B-A4B-BF16.gguf", &catalog),
+            None
+        );
+        assert_eq!(
+            auto_match_vision_mmproj("mtp-Alpha4-26B-A4B-Q4_K_M.gguf", &catalog),
+            None
+        );
+    }
+
+    #[test]
+    fn vision_lifecycle_mode_roundtrips_cleanly() {
+        assert_eq!(VisionLifecycleMode::default(), VisionLifecycleMode::OnDemandZeroVram);
+        assert_eq!(VisionLifecycleMode::OnDemandZeroVram.as_str(), "on_demand_zero_vram");
+        assert_eq!(VisionLifecycleMode::from_str_lossy("pinned_gpu"), VisionLifecycleMode::PinnedGpu);
+        assert_eq!(VisionLifecycleMode::from_str_lossy("cpu_offload"), VisionLifecycleMode::CpuOffload);
+        assert_eq!(VisionLifecycleMode::from_str_lossy("disabled"), VisionLifecycleMode::Disabled);
+        assert_eq!(VisionLifecycleMode::from_str_lossy("unknown"), VisionLifecycleMode::OnDemandZeroVram);
+    }
 }
 
 

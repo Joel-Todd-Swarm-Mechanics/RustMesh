@@ -424,6 +424,7 @@ pub fn assign_and_inject_sticky_kv_slot(
                 | crate::process_supervisor::RealEngineKind::LlamaServerRpc
                 | crate::process_supervisor::RealEngineKind::Betelgeuse
                 | crate::process_supervisor::RealEngineKind::Strata
+                | crate::process_supervisor::RealEngineKind::Tundra
                 | crate::process_supervisor::RealEngineKind::IkLlamaCpp,
             ) => true,
             Some(_) => false,
@@ -841,6 +842,179 @@ pub(crate) async fn try_jit_autoload_model(
     // JIT placement is optional. Existing authorised warm peers or the
     // configured upstream may serve even when this host cannot cold-load.
     Ok(None)
+}
+
+/// Zero-VRAM On-Demand Vision (`mmproj`) Lifecycle:
+/// Dynamically locates a matching local `mmproj-*.gguf` sidecar for `requested_model` (or the
+/// currently active text worker's GGUF path) and spawns/reuses a short-lived ephemeral vision
+/// worker (`idle_ttl_secs = 45`, `keep_warm = false`, CPU-offloaded when free VRAM `< 12 GiB`).
+/// After 45s without image turns, the idle reaper terminates the worker back to `0.00 GiB` VRAM!
+pub(crate) async fn try_spawn_ondemand_vision_worker(
+    st: &DaemonState,
+    requested_model: &str,
+    active_resolved_model: Option<&str>,
+    headers: &HeaderMap,
+    required_context: u32,
+    free_vram_mib: u64,
+    allow_hub: bool,
+) -> Option<crate::process_supervisor::RoutedWorkerTarget> {
+    use crate::routes_mesh::{spawn_managed_worker, SpawnOrigin};
+    if !allow_hub {
+        return None;
+    }
+    let local_only = crate::is_local_only_requested(headers);
+    let allowed = crate::routes_inference::local_rpc_routes(st, local_only);
+
+    // 1. Fast path: reuse an already-warm vision worker if one is ready for this model.
+    if let Some(target) = st.supervisor.lock().ok().and_then(|mut sup| {
+        sup.peek_vision_chat_route(
+            requested_model,
+            None,
+            allowed.as_ref(),
+            required_context,
+            allow_hub,
+        )
+        .or_else(|| {
+            active_resolved_model.and_then(|rm| {
+                sup.peek_vision_chat_route(rm, None, allowed.as_ref(), required_context, allow_hub)
+            })
+        })
+    }) {
+        return Some(target);
+    }
+
+    // 2. Discover local GGUF files and match a sibling/catalog `mmproj-*.gguf` dynamically.
+    let scan_st = st.clone();
+    let req_model_owned = requested_model.to_string();
+    let active_rm_owned = active_resolved_model.map(str::to_string);
+    let matched = tokio::task::spawn_blocking(move || {
+        let all_files = discover_local_gguf_files(&scan_st);
+        let (target_name, target_path) = active_rm_owned
+            .as_deref()
+            .filter(|p| Path::new(p).is_file())
+            .map(|p| {
+                (
+                    rustmesh_core::cross_os_file_name(p).to_string(),
+                    PathBuf::from(p),
+                )
+            })
+            .or_else(|| {
+                jit_candidates(all_files.clone(), &req_model_owned)
+                    .into_iter()
+                    .next()
+                    .map(|(n, p, _)| (n, p))
+            })?;
+
+        let mut available_paths: Vec<String> = all_files
+            .iter()
+            .map(|(_, p, _)| p.to_string_lossy().into_owned())
+            .collect();
+        // Also inspect immediate sibling files in the target model's parent directory.
+        if let Some(parent) = target_path.parent() {
+            if let Ok(rd) = std::fs::read_dir(parent) {
+                for ent in rd.flatten() {
+                    let p = ent.path();
+                    if p.is_file()
+                        && p.extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+                    {
+                        let s = p.to_string_lossy().into_owned();
+                        if !available_paths.contains(&s) {
+                            available_paths.push(s);
+                        }
+                    }
+                }
+            }
+        }
+        let mmproj_path = rustmesh_core::auto_match_vision_mmproj(&target_name, &available_paths)?;
+        Some((target_name, target_path, mmproj_path))
+    })
+    .await
+    .ok()
+    .flatten()?;
+
+    let (target_name, target_path, mmproj_path) = matched;
+    let alias = Path::new(&target_name)
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&target_name)
+        .to_string();
+
+    // 3. Single-flight lock per vision model so concurrent image turns never double-spawn.
+    let lock = jit_autoload_single_flight(&format!("vision::{target_name}"));
+    let _guard = lock.lock().await;
+    if let Some(target) = st.supervisor.lock().ok().and_then(|mut sup| {
+        sup.peek_vision_chat_route(
+            &target_name,
+            None,
+            allowed.as_ref(),
+            required_context,
+            allow_hub,
+        )
+    }) {
+        return Some(target);
+    }
+
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(target_name.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(mmproj_path.as_bytes());
+    let digest = hasher.finalize().to_hex();
+    let launch_nonce = uuid::Uuid::new_v4().simple().to_string();
+    let worker_id = format!("vision-ondemand-{}-{}", &digest[..12], &launch_nonce[..6]);
+    let no_mmproj_offload = free_vram_mib < 12_288;
+
+    let req = crate::process_supervisor::SpawnWorkerRequest {
+        worker_id: worker_id.clone(),
+        engine: "llama_server".into(),
+        model: target_path.to_string_lossy().into_owned(),
+        served_model_alias: Some(alias.clone()),
+        context_tokens: Some(required_context.clamp(4_096, 32_768)),
+        parallel_slots: Some(1),
+        n_gpu_layers: Some(999),
+        mmproj_path: Some(mmproj_path.clone()),
+        no_mmproj_offload: Some(no_mmproj_offload),
+        idle_ttl_secs: Some(45),
+        keep_warm: Some(false),
+        wait_ready: Some(true),
+        skip_spec_micro_gate: Some(true),
+        ..Default::default()
+    };
+
+    let launch = Box::pin(spawn_managed_worker(
+        st.clone(),
+        headers,
+        req,
+        SpawnOrigin::Chat { allow_hub },
+    ))
+    .await
+    .ok()?;
+
+    rustmesh_core::record_flight_event(
+        "vision_lifecycle",
+        "ondemand_mmproj_spawned",
+        "info",
+        json!({
+            "worker_id": &launch.summary.worker_id,
+            "model": target_name,
+            "mmproj": rustmesh_core::cross_os_file_name(&mmproj_path),
+            "no_mmproj_offload": no_mmproj_offload,
+            "idle_ttl_secs": 45,
+        }),
+    );
+    let _ = st.ws_notify.send(());
+
+    st.supervisor.lock().ok().and_then(|mut sup| {
+        sup.peek_vision_chat_route(
+            &alias,
+            Some(&launch.summary.worker_id),
+            allowed.as_ref(),
+            required_context,
+            allow_hub,
+        )
+        .filter(|t| t.pid == launch.summary.pid && t.base_url == launch.summary.base_url)
+    })
 }
 
 // ============================================================================

@@ -1,4 +1,4 @@
-# RustMesh Studio User Manual (`v2.3.0`)
+# RustMesh Studio User Manual (`v2.7.0`)
 
 RustMesh Studio is the native Rust application for Windows, Linux and macOS, rendered with `eframe`/`egui`. Use it to manage models, placement, hardware, devices and recovery. The Rust daemon provides the shared API and WebSocket telemetry. The tray opens Studio, and headless clients can use the API directly.
 
@@ -32,11 +32,11 @@ RustMesh Studio has five navigation groups, a live status bar and a workspace fo
 | **Add nodes** | Enrolled nodes, Connect a device |
 | **Models & hardware** | Run a model, Library, Devices, Benchmarks, Engines |
 | **Fleet health** | Status, Diagnostics, Recovery & limits |
-| **Settings & audit** | Local hub, Engine tuning, Runtime, Security, Activity log |
+| **Settings & audit** | Local hub, Engine tuning, Runtime, MCP & agents, Security, Activity log |
 
 ### Top Status Bar Badges, Freshness Pill & Post-Condition Banners
 
-- **`v2.3.0`**: Running RustMesh release version.
+- **`v2.7.0`**: Running RustMesh release version.
 - **`HUB ONLINE` (green) / `HUB OFFLINE` (amber)**: Shows whether the local `rustmesh-daemon` gateway on `http://127.0.0.1:11435` is running. If offline, go to **Settings & audit > Local hub** (`Ctrl+5`) and click **`Launch Local Hub`**.
 - **`AUTOPILOT: HYBRID POOL` / `LOCAL HUB ONLY` / `HUB YIELDED`**:
   - `HYBRID POOL`: Your Hub and at least one remote QUIC compute node are pooling GPUs together.
@@ -405,6 +405,14 @@ Fine-tunes how `FreeToken q*` splits large MoEs between GPU VRAM and system RAM.
 
 Proves that your control plane is responsive under heavy load:
 - **`ZERO-WEDGE HEALTHY`**: Confirms `0` Tokio async runtime stalls (`> 50 ms`) and `0` slow control-plane HTTP responses (`> 500 ms`), alongside live `/livez` microsecond latency (`< 100 us` typical) and total Hub uptime.
+
+### Card 4b: MCP & Coding Agents (`Settings & audit -> MCP & agents`)
+
+Connects local coding agents to your RustMesh cluster without manual JSON editing:
+- **Transport Selector**: Switch cleanly between **Stdio** (`rustmesh-node mcp-server`, automatically resolving the sibling binary beside Studio) and **Streamable HTTP** (`POST /mcp` directly on the Hub).
+- **Client Presets**: 1-click **Copy Config** for **Cursor / Windsurf / Antigravity**, **Codex CLI (TOML)**, **VS Code (`mcp.json`)**, and **OpenCode**.
+- **Read-Only Lock & RBAC Bearer Auth**: Toggle `--read-only` / `?read_only=1` to expose strictly the 4 read-only inspection tools (`cluster_status`, `list_models`, `plan_split`, `export_telemetry`) while blocking `spawn_worker` and GPU lease mutations; enable `RUSTMESH_API_KEY` placeholders automatically when Hub RBAC is enforced.
+- **Live `Test MCP Handshake` Verification**: Spawns the real sibling `rustmesh-node mcp-server` binary (or sends real JSON-RPC requests to `POST /mcp`) and reports verified `MCP 2025-03-26` protocol version, tool count (`7/7` or `4/4`), and measured latency in milliseconds.
 
 ### Card 5: Enterprise Security & Card 6: Action Audit Log
 

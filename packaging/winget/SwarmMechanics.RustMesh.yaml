@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: SwarmMechanics.RustMesh
-PackageVersion: 2.6.0
+PackageVersion: 2.7.0
 PackageLocale: en-US
 Publisher: Swarm Mechanics
 PublisherUrl: https://github.com/Joel-Todd-Swarm-Mechanics
@@ -37,7 +37,7 @@ NestedInstallerFiles:
     PortableCommandAlias: rustmesh-tray
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/download/v2.6.0/rustmesh-v2.6.0-windows-x86_64.zip
+    InstallerUrl: https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/download/v2.7.0/rustmesh-v2.7.0-windows-x86_64.zip
     InstallerSha256: REPLACE_WITH_RELEASE_SHA256_ON_PUBLISH
 ManifestType: singleton
 ManifestVersion: 1.6.0

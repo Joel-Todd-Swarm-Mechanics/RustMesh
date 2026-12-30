@@ -75,6 +75,7 @@ pub enum RealEngineKind {
     LlamaServerRpc,
     Betelgeuse,
     Strata,
+    Tundra,
     Magnitude,
     FreeToken,
     WarpGrid,
@@ -94,6 +95,7 @@ impl RealEngineKind {
             }
             "betelgeuse" | "wsl_betelgeuse" | "betelgeuse_basinkv" => Self::Betelgeuse,
             "strata" | "wsl_strata" | "strata_moe" => Self::Strata,
+            "tundra" | "tundra_sm86" | "tundra_ampere" | "wsl_tundra" => Self::Tundra,
             "magnitude" | "magnitude_3tier" | "magnitude_ssd_moe" => Self::Magnitude,
             "freetoken" | "ft" | "flashml_freetoken" | "freetoken_hybrid" | "freetoken_qstar" => {
                 Self::FreeToken
@@ -115,6 +117,7 @@ impl RealEngineKind {
             Self::LlamaServerRpc => "llama_server_rpc",
             Self::Betelgeuse => "betelgeuse",
             Self::Strata => "strata",
+            Self::Tundra => "tundra",
             Self::Magnitude => "magnitude",
             Self::FreeToken => "freetoken",
             Self::WarpGrid => "warpgrid",
@@ -377,6 +380,47 @@ impl BuiltLaunchCommand {
         };
         arg("--ctx-size")?.checked_div(arg("--parallel")?)
     }
+
+    pub(crate) fn vision_mmproj_path(&self) -> Option<&str> {
+        self.args
+            .windows(2)
+            .find(|a| a[0] == "--mmproj")
+            .map(|a| a[1].as_str())
+    }
+
+    pub(crate) fn vision_mmproj_loaded(&self) -> bool {
+        self.vision_mmproj_path().is_some()
+    }
+
+    pub(crate) fn vision_lifecycle_mode(&self) -> String {
+        if self.vision_mmproj_loaded() {
+            if self.args.iter().any(|a| a == "--no-mmproj-offload") {
+                rustmesh_core::VisionLifecycleMode::CpuOffload
+                    .as_str()
+                    .to_string()
+            } else {
+                rustmesh_core::VisionLifecycleMode::PinnedGpu
+                    .as_str()
+                    .to_string()
+            }
+        } else {
+            rustmesh_core::VisionLifecycleMode::OnDemandZeroVram
+                .as_str()
+                .to_string()
+        }
+    }
+
+    pub(crate) fn vision_mmproj_vram_mib(&self) -> u64 {
+        let Some(mmproj) = self.vision_mmproj_path() else {
+            return 0;
+        };
+        if self.args.iter().any(|a| a == "--no-mmproj-offload") {
+            return 0;
+        }
+        std::fs::metadata(mmproj)
+            .map(|m| m.len().div_ceil(1024 * 1024))
+            .unwrap_or(0)
+    }
 }
 
 pub(crate) fn native_cuda_supported() -> bool {
@@ -493,6 +537,12 @@ pub struct ManagedWorkerSummary {
     pub requests_served: u64,
     pub win32_job_protected: bool,
     pub uses_local_hub_gpu: bool,
+    #[serde(default)]
+    pub vision_mmproj_loaded: bool,
+    #[serde(default)]
+    pub vision_lifecycle_mode: String,
+    #[serde(default)]
+    pub vision_mmproj_vram_mib: u64,
     pub metrics_age_ms: Option<u64>,
     pub last_completion: Option<CompletionMetrics>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -679,6 +729,9 @@ struct LiveChildWorker {
     applied_optimisations: Vec<String>,
     estimated_vram_mib: u64,
     uses_local_hub_gpu: bool,
+    vision_mmproj_loaded: bool,
+    vision_lifecycle_mode: String,
+    vision_mmproj_vram_mib: u64,
     host_load: bool,
     slot_context: Option<u32>,
     idle_ttl_secs: u64,
@@ -729,6 +782,12 @@ pub struct RoutedWorkerTarget {
     pub applied_optimisations: Vec<String>,
     #[serde(default)]
     pub uses_local_hub_gpu: bool,
+    #[serde(default)]
+    pub vision_mmproj_loaded: bool,
+    #[serde(default)]
+    pub vision_lifecycle_mode: String,
+    #[serde(default)]
+    pub resolved_model: String,
 }
 
 struct SpawnReservation {
@@ -971,6 +1030,9 @@ fn worker_summary(w: &LiveChildWorker, alive: bool) -> ManagedWorkerSummary {
         requests_served: w.requests_served,
         win32_job_protected: w.win32_job_protected,
         uses_local_hub_gpu: w.uses_local_hub_gpu,
+        vision_mmproj_loaded: w.vision_mmproj_loaded,
+        vision_lifecycle_mode: w.vision_lifecycle_mode.clone(),
+        vision_mmproj_vram_mib: w.vision_mmproj_vram_mib,
         metrics_age_ms: w
             .metrics_updated_at
             .map(|at| u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX)),

@@ -25,6 +25,7 @@ mod smart_fit;
 mod theme;
 mod views_cluster;
 mod views_config;
+mod views_config_mcp;
 mod views_config_security;
 mod views_deploy;
 mod views_deploy_onboarding;
@@ -90,7 +91,7 @@ enum Page {
     Enrol, Peers,
     Load, Trial, Library, Devices, Benchmarks, Engines,
     Health, Diagnostics, Recovery,
-    Hub, Tuning, Runtime, Security, Activity,
+    Hub, Tuning, Runtime, Mcp, Security, Activity,
 }
 
 impl NavTab {
@@ -108,7 +109,7 @@ impl NavTab {
             ],
             Self::ConfigAndAudit => &[
                 (Hub, "Local hub"), (Tuning, "Engine tuning"), (Runtime, "Runtime"),
-                (Security, "Security"), (Activity, "Activity log"),
+                (Mcp, "MCP & agents"), (Security, "Security"), (Activity, "Activity log"),
             ],
         }
     }
@@ -258,6 +259,7 @@ struct RustMeshStudioApp {
     local_load_engine_mode: String,
     local_load_context_tokens: u32,
     local_load_kv_quant: String,
+    local_load_vision_mode: String,
     load_target_scope: LoadTargetScope,
     load_include_wan_rpc: bool,
     remote_peer_model_path: String,
@@ -268,6 +270,7 @@ struct RustMeshStudioApp {
     rbac_token_scope: String,
     rbac_token_rpm: u32,
     rbac_admin_key_input: String,
+    mcp_state: views_config_mcp::McpSettingsState,
     webhook_enabled: bool,
     webhook_url: String,
     webhook_secret: String,
@@ -509,6 +512,9 @@ impl RustMeshStudioApp {
             local_load_engine_mode: "auto".to_string(),
             local_load_context_tokens: 16_384,
             local_load_kv_quant: "auto".to_string(),
+            local_load_vision_mode: rustmesh_core::VisionLifecycleMode::OnDemandZeroVram
+                .as_str()
+                .to_string(),
             load_target_scope: LoadTargetScope::LocalHubOnly,
             load_include_wan_rpc: false,
             remote_peer_model_path: String::new(),
@@ -519,6 +525,7 @@ impl RustMeshStudioApp {
             rbac_token_scope: "inference".to_string(),
             rbac_token_rpm: 0,
             rbac_admin_key_input: String::new(),
+            mcp_state: views_config_mcp::McpSettingsState::default(),
             webhook_enabled: true,
             webhook_url: String::new(),
             webhook_secret: String::new(),
@@ -906,7 +913,7 @@ impl eframe::App for RustMeshStudioApp {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     ui.label(
                         RichText::new(format!(
-                            "{PRIMARY_SHORTCUT_MOD}+1–5   /   F1 for shortcuts"
+                            "{PRIMARY_SHORTCUT_MOD}+1-5   /   F1 for shortcuts"
                         ))
                         .color(TEXT_DIM)
                         .size(10.0),

@@ -4,13 +4,18 @@
 //! Exposes real, zero-mock status, analytical 1M-context VRAM/NVMe planning, live Direct-IO +
 //! CUDA PTX / Metal / SIMD verification benchmarking, and persisted cold-resume session cleanup.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use rustmesh_core::horizon_kv::{
-    delete_persisted_horizon_session, list_persisted_horizon_sessions, plan_horizon_kv_memory,
+    list_persisted_horizon_sessions, plan_horizon_kv_memory,
     run_live_horizon_kv_benchmark, run_live_horizon_kv_benchmark_with_accel,
+    run_live_turboquant_benchmark, run_live_turboquant_benchmark_with_accel,
     HorizonAcceleratorInfo, HorizonKvBenchReceipt, HorizonKvPlanRequest, HorizonQBoxAccelerator,
+    TurboQuantBenchReceipt,
 };
 
 use crate::*;
@@ -19,6 +24,7 @@ struct HorizonKvDaemonCache {
     accel_info: HorizonAcceleratorInfo,
     last_bench: Option<HorizonKvBenchReceipt>,
     last_plan: Option<rustmesh_core::horizon_kv::HorizonKvMemoryPlan>,
+    last_turboquant_bench: Option<TurboQuantBenchReceipt>,
 }
 
 fn horizon_kv_cache() -> &'static Mutex<HorizonKvDaemonCache> {
@@ -43,6 +49,7 @@ fn horizon_kv_cache() -> &'static Mutex<HorizonKvDaemonCache> {
             },
             last_bench: None,
             last_plan: None,
+            last_turboquant_bench: None,
         })
     })
 }
@@ -50,6 +57,70 @@ fn horizon_kv_cache() -> &'static Mutex<HorizonKvDaemonCache> {
 fn shared_gpu_accelerator() -> &'static Mutex<Option<HorizonQBoxAccelerator>> {
     static ACCEL: OnceLock<Mutex<Option<HorizonQBoxAccelerator>>> = OnceLock::new();
     ACCEL.get_or_init(|| Mutex::new(None))
+}
+
+const HORIZON_KV_STATUS_CACHE_TTL: Duration = Duration::from_secs(3);
+
+struct HorizonKvStatusSnapshot {
+    captured_at: Instant,
+    dirty: bool,
+    value: Value,
+}
+
+fn horizon_kv_status_ttl_cache() -> &'static Mutex<Option<HorizonKvStatusSnapshot>> {
+    static CACHE: OnceLock<Mutex<Option<HorizonKvStatusSnapshot>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn horizon_kv_status_refresh_in_flight() -> &'static AtomicBool {
+    static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    &IN_FLIGHT
+}
+
+fn pending_deleted_horizon_sessions() -> &'static Mutex<HashSet<String>> {
+    static PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn horizon_kv_status_singleflight() -> &'static tokio::sync::Mutex<()> {
+    static FLIGHT: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    FLIGHT.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn spawn_background_horizon_kv_status_refresh() {
+    if horizon_kv_status_refresh_in_flight()
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("rustmesh-hkv-status-refresh".into())
+        .spawn(|| {
+            let val = build_horizon_kv_status_value();
+            if val.get("ok").and_then(Value::as_bool) == Some(true) {
+                if let Ok(mut guard) = horizon_kv_status_ttl_cache().lock() {
+                    *guard = Some(HorizonKvStatusSnapshot {
+                        captured_at: Instant::now(),
+                        dirty: false,
+                        value: val,
+                    });
+                }
+            }
+            horizon_kv_status_refresh_in_flight().store(false, Ordering::Release);
+        });
+}
+
+/// Marks the cached `GET /v1/rustmesh/horizon-kv/status` snapshot dirty and triggers a
+/// single non-blocking background refresh (stale-while-revalidate) so concurrent HTTP callers
+/// never stall behind disk I/O after a session save, archive, benchmark, or delete.
+pub(crate) fn invalidate_horizon_kv_status_cache() {
+    if let Ok(mut guard) = horizon_kv_status_ttl_cache().lock() {
+        if let Some(slot) = guard.as_mut() {
+            slot.dirty = true;
+        }
+    }
+    spawn_background_horizon_kv_status_refresh();
 }
 
 /// Probes and live-verifies the CUDA PTX / Apple Metal `QBox` accelerator off the HTTP/WS hot path,
@@ -62,6 +133,16 @@ pub(crate) fn warm_horizon_kv_accelerator() {
     }
     if let Ok(mut g) = horizon_kv_cache().lock() {
         g.accel_info = info;
+    }
+    let initial = build_horizon_kv_status_value();
+    if initial.get("ok").and_then(Value::as_bool) == Some(true) {
+        if let Ok(mut guard) = horizon_kv_status_ttl_cache().lock() {
+            *guard = Some(HorizonKvStatusSnapshot {
+                captured_at: Instant::now(),
+                dirty: false,
+                value: initial,
+            });
+        }
     }
 }
 
@@ -81,19 +162,38 @@ fn active_os_direct_io_label() -> &'static str {
 
 pub(crate) fn build_horizon_kv_status_value() -> Value {
     let sessions_dir = horizon_kv_sessions_dir();
-    let sessions = list_persisted_horizon_sessions(&sessions_dir);
+    let pending_deleted: HashSet<String> = pending_deleted_horizon_sessions()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let sessions: Vec<_> = list_persisted_horizon_sessions(&sessions_dir)
+        .into_iter()
+        .filter(|s| !pending_deleted.contains(&s.session_id))
+        .collect();
     let total_nvme_bytes: u64 = sessions
         .iter()
         .map(|s| s.blk_bytes.saturating_add(s.box_bytes))
         .sum();
     let total_archived_tokens: usize = sessions.iter().map(|s| s.total_tokens).sum();
 
-    let (accel_info, last_bench, last_plan) = horizon_kv_cache()
+    let (accel_info, last_bench, last_plan, last_turboquant_bench) = horizon_kv_cache()
         .lock()
-        .map(|g| (g.accel_info.clone(), g.last_bench.clone(), g.last_plan.clone()))
+        .map(|g| {
+            (
+                g.accel_info.clone(),
+                g.last_bench.clone(),
+                g.last_plan.clone(),
+                g.last_turboquant_bench.clone(),
+            )
+        })
         .unwrap_or_else(|p| {
             let g = p.into_inner();
-            (g.accel_info.clone(), g.last_bench.clone(), g.last_plan.clone())
+            (
+                g.accel_info.clone(),
+                g.last_bench.clone(),
+                g.last_plan.clone(),
+                g.last_turboquant_bench.clone(),
+            )
         });
 
     let kv_slots_dir = crate::runtime_dir_path().join("kv_slots");
@@ -123,14 +223,41 @@ pub(crate) fn build_horizon_kv_status_value() -> Value {
         "sessions": sessions,
         "last_bench": last_bench,
         "last_plan": last_plan,
+        "last_turboquant_bench": last_turboquant_bench,
         "checked_at_utc": utc_now(),
     })
 }
 
 pub(crate) async fn horizon_kv_status_handler(State(_st): State<DaemonState>) -> Json<Value> {
+    if let Ok(guard) = horizon_kv_status_ttl_cache().lock() {
+        if let Some(slot) = guard.as_ref() {
+            let needs_refresh = slot.dirty || slot.captured_at.elapsed() >= HORIZON_KV_STATUS_CACHE_TTL;
+            let cached = slot.value.clone();
+            drop(guard);
+            if needs_refresh {
+                spawn_background_horizon_kv_status_refresh();
+            }
+            return Json(cached);
+        }
+    }
+    let _singleflight = horizon_kv_status_singleflight().lock().await;
+    if let Ok(guard) = horizon_kv_status_ttl_cache().lock() {
+        if let Some(slot) = guard.as_ref() {
+            return Json(slot.value.clone());
+        }
+    }
     let val = tokio::task::spawn_blocking(build_horizon_kv_status_value)
         .await
         .unwrap_or_else(|_| json!({ "ok": false, "error": "HorizonKV status probe failed" }));
+    if val.get("ok").and_then(Value::as_bool) == Some(true) {
+        if let Ok(mut guard) = horizon_kv_status_ttl_cache().lock() {
+            *guard = Some(HorizonKvStatusSnapshot {
+                captured_at: Instant::now(),
+                dirty: false,
+                value: val.clone(),
+            });
+        }
+    }
     Json(val)
 }
 
@@ -236,6 +363,7 @@ pub(crate) async fn horizon_kv_plan_handler(
     if let Ok(mut g) = horizon_kv_cache().lock() {
         g.last_plan = Some(plan.clone());
     }
+    invalidate_horizon_kv_status_cache();
     let _ = st.ws_notify.send(());
 
     Json(json!({
@@ -337,6 +465,7 @@ pub(crate) async fn horizon_kv_bench_handler(
                 g.accel_info = receipt.accelerator.clone();
                 g.last_bench = Some(receipt.clone());
             }
+            invalidate_horizon_kv_status_cache();
             rustmesh_core::record_flight_event(
                 "horizon_kv",
                 "live_verify_bench",
@@ -395,9 +524,11 @@ pub(crate) async fn horizon_kv_session_delete_handler(
     };
     let root = horizon_kv_sessions_dir();
     let sid_c = session_id.clone();
-    // P4 zero-stall fix: rename the session directory out of the active listing atomically
-    // (<1 ms), then perform the multi-hundred-MB NTFS/ext4/APFS unlink on a detached blocking
-    // thread so `POST /v1/rustmesh/horizon-kv/sessions/delete` returns HTTP 200 in <2 ms!
+    // P4 + v2.7.0 zero-stall fix: mark the session hidden immediately, attempt instant atomic
+    // rename out of the active listing (<1 ms), and ALWAYS detach the actual `remove_dir_all`
+    // onto a background OS thread with bounded retry backoff (even when Windows NTFS/Defender or
+    // a concurrent background status scan momentarily blocks `rename`). The HTTP handler NEVER
+    // runs synchronous `remove_dir_all`.
     let detached_res = tokio::task::spawn_blocking(move || -> Result<bool, String> {
         let trimmed = sid_c.trim();
         if trimmed.is_empty()
@@ -414,21 +545,38 @@ pub(crate) async fn horizon_kv_session_delete_handler(
         if !dir.is_dir() {
             return Ok(false);
         }
-        let tomb = root.join(format!(".deleting_{trimmed}_{}", now_epoch_s()));
-        if std::fs::rename(&dir, &tomb).is_ok() {
-            let _ = std::thread::Builder::new()
-                .name("rustmesh-hkv-unlink".into())
-                .spawn(move || {
-                    let _ = std::fs::remove_dir_all(&tomb);
-                });
-            Ok(true)
-        } else {
-            delete_persisted_horizon_session(&root, trimmed)
+        let sid_owned = trimmed.to_string();
+        if let Ok(mut pending) = pending_deleted_horizon_sessions().lock() {
+            pending.insert(sid_owned.clone());
         }
+        let tomb = root.join(format!(".deleting_{trimmed}_{}", now_epoch_s()));
+        let unlink_target = if std::fs::rename(&dir, &tomb).is_ok() {
+            tomb
+        } else {
+            dir
+        };
+        let _ = std::thread::Builder::new()
+            .name("rustmesh-hkv-unlink".into())
+            .spawn(move || {
+                let mut delay_ms = 25u64;
+                for _ in 0..6 {
+                    if !unlink_target.exists() || std::fs::remove_dir_all(&unlink_target).is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(delay_ms));
+                    delay_ms = (delay_ms * 2).min(800);
+                }
+                if let Ok(mut pending) = pending_deleted_horizon_sessions().lock() {
+                    pending.remove(&sid_owned);
+                }
+                invalidate_horizon_kv_status_cache();
+            });
+        Ok(true)
     })
     .await;
     match detached_res {
         Ok(Ok(deleted)) => {
+            invalidate_horizon_kv_status_cache();
             let _ = st.ws_notify.send(());
             Json(json!({
                 "ok": true,
@@ -455,9 +603,11 @@ pub(crate) async fn horizon_kv_session_delete_handler(
     }
 }
 
-/// `POST /v1/rustmesh/horizon-kv/turboquant-bench`: Live pure-Rust TurboQuant (`PolarQuant` FWHT
-/// + Lloyd-Max 3/4-bit + unbiased 1-bit `QJL` residual) benchmark on heavy-outlier LLM keys.
+/// `POST /v1/rustmesh/horizon-kv/turboquant-bench`: Live CUDA PTX / Apple Metal / pure-Rust
+/// TurboQuant (`PolarQuant` FWHT + Lloyd-Max 3/4-bit + unbiased 1-bit `QJL` residual) benchmark
+/// on heavy-outlier LLM keys with real CPU-vs-GPU speedup and FP16 MiB savings measurement.
 pub(crate) async fn horizon_kv_turboquant_bench_handler(
+    State(st): State<DaemonState>,
     Json(payload): Json<Value>,
 ) -> Json<Value> {
     let tokens = payload
@@ -471,18 +621,52 @@ pub(crate) async fn horizon_kv_turboquant_bench_handler(
         .map(|v| (v as usize).clamp(64, 256))
         .unwrap_or(128);
     let res = tokio::task::spawn_blocking(move || {
-        rustmesh_core::horizon_kv::run_live_turboquant_benchmark(tokens, head_dim)
+        if let Ok(mut guard) = shared_gpu_accelerator().lock() {
+            let accel = guard.get_or_insert_with(|| HorizonQBoxAccelerator::auto_detect(true));
+            let receipt = run_live_turboquant_benchmark_with_accel(accel, tokens, head_dim);
+            let info = accel.info().clone();
+            return (receipt, Some(info));
+        }
+        (run_live_turboquant_benchmark(tokens, head_dim), None)
     })
     .await;
     match res {
-        Ok(receipt) => {
+        Ok((receipt, accel_info_opt)) => {
+            if let Ok(mut g) = horizon_kv_cache().lock() {
+                if let Some(info) = accel_info_opt {
+                    g.accel_info = info;
+                }
+                g.last_turboquant_bench = Some(receipt.clone());
+            }
+            invalidate_horizon_kv_status_cache();
+            crate::ws_stream::invalidate_ws_slow_section_cache(&st.mesh_hub.identity.node_id);
+            rustmesh_core::record_flight_event(
+                "horizon_kv",
+                "turboquant_bench",
+                if receipt.ok { "info" } else { "warn" },
+                json!({
+                    "tokens": receipt.tokens_benchmarked,
+                    "head_dim": receipt.head_dim,
+                    "accelerator_backend": receipt.accelerator_backend,
+                    "device_name": receipt.device_name,
+                    "fp16_mib": receipt.fp16_mib,
+                    "compressed_mib": receipt.compressed_mib,
+                    "fp16_mib_saved": receipt.fp16_mib_saved,
+                    "gpu_speedup_x": receipt.gpu_speedup_x,
+                    "ok": receipt.ok,
+                }),
+            );
+            let _ = st.ws_notify.send(());
             let p3 = receipt.profiles.first();
             let t4 = receipt.profiles.get(3);
             let msg = format!(
-                "TurboQuant verified {} tokens (dim={}, {}x outliers): Polar3 {:.2}x vs FP16 (cos {:.4}) | Turbo4+QJL {:.2}x vs FP16 (cos {:.4}, {:.0}% needle recall)",
+                "TurboQuant verified {} tokens (dim={}, {}x outliers) via {} ({:.2}x vs CPU, {:.3} MiB FP16 saved): Polar3 {:.2}x vs FP16 (cos {:.4}) | Turbo4+QJL {:.2}x vs FP16 (cos {:.4}, {:.0}% needle recall)",
                 receipt.tokens_benchmarked,
                 receipt.head_dim,
                 receipt.outlier_channel_magnitude as u32,
+                receipt.accelerator_backend,
+                receipt.gpu_speedup_x,
+                receipt.fp16_mib_saved,
                 p3.map(|p| p.compression_ratio_vs_fp16).unwrap_or(0.0),
                 p3.map(|p| p.mean_cosine_similarity).unwrap_or(0.0),
                 t4.map(|p| p.compression_ratio_vs_fp16).unwrap_or(0.0),
@@ -492,6 +676,11 @@ pub(crate) async fn horizon_kv_turboquant_bench_handler(
             Json(json!({
                 "ok": receipt.ok,
                 "receipt": receipt,
+                "verification": {
+                    "state": if receipt.ok { "verified" } else { "failed" },
+                    "verified": receipt.ok,
+                    "detail": msg,
+                },
                 "message": msg,
             }))
         }

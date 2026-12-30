@@ -2,6 +2,22 @@
 
 use super::*;
 
+/// Normalizes a KV cache dtype string into Tundra v0.2.0's canonical `--kv-type` allowlist
+/// (`auto`, `fp16`, `bf16`, `fp8`, `q8`, `q4`).
+pub(crate) fn sanitize_tundra_kv_type(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => Ok("auto"),
+        "fp16" | "f16" => Ok("fp16"),
+        "bf16" => Ok("bf16"),
+        "fp8" | "fp8_e4m3" | "f8_e4m3" | "e4m3" | "fp8_kv" | "q8_0_fp8_e4m3" => Ok("fp8"),
+        "q8" | "q8_0" | "int8" => Ok("q8"),
+        "q4" | "q4_0" | "int4" => Ok("q4"),
+        other => Err(format!(
+            "Invalid Tundra --kv-type '{other}' (expected auto, fp16, bf16, fp8, q8, or q4)."
+        )),
+    }
+}
+
 /// Computes Strata's `--vram-expert-budget-mib`, clamping the implicit default to
 /// `(free_vram_mib.saturating_sub(1536)).max(1024)` on 8-16 GB Macs / low-headroom hosts
 /// (`0 < free_vram_mib < 10_240`) so wired Metal/VRAM allocations never starve the OS.
@@ -562,6 +578,171 @@ impl RealProcessSupervisor {
                     base_url: format!("http://127.0.0.1:{port}/v1"),
                     applied_optimisations: applied,
                     resolved_model: req.model.clone(),
+                    rpc_peers: clean_peers,
+                })
+            }
+            RealEngineKind::Tundra => {
+                // Tundra v0.2.0+ (MIT License, alesha-pro/Tundra):
+                // Ampere-first (`sm_86`/`sm_80`) CUDA 12.8 out-of-process inference supervisor.
+                // Pure-Rust CLI builder translating unified modular flags (`--kv-type`, `--max-context`,
+                // `--offload`, `--specdec`, `--tp`, `--cvec`) strictly on loopback `127.0.0.1:<port>`.
+                if !clean_peers.is_empty() {
+                    return Err(
+                        "Tundra runs local single-host single/multi-GPU Ampere inference and does not consume llama.cpp RPC endpoints."
+                            .into(),
+                    );
+                }
+                let tundra_ctx = req
+                    .context_tokens
+                    .map(|c| c.clamp(2_048, 1_048_576))
+                    .unwrap_or(ctx);
+                let kv_type = sanitize_tundra_kv_type(
+                    req.kv_cache_quant.as_deref().unwrap_or("auto"),
+                )?;
+                let raw_spec = req
+                    .spec_type
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("auto");
+                let specdec = match raw_spec.to_ascii_lowercase().as_str() {
+                    "auto" => "auto",
+                    "dflash2" | "draft-dflash2" | "dflash" => "dflash2",
+                    "dfly" | "dfly2.1" => "dfly",
+                    "dspark" | "draft-dspark" => "dspark",
+                    "mtp" | "draft-mtp" => "mtp",
+                    "off" | "none" => "off",
+                    _ => {
+                        return Err(format!(
+                            "Invalid Tundra --specdec mode '{raw_spec}' (expected auto, dflash2, dfly, dspark, mtp, or off)."
+                        ));
+                    }
+                };
+                let offload = if req.cpu_moe == Some(true) || req.n_cpu_moe.unwrap_or(0) > 0 {
+                    "ram"
+                } else {
+                    "vram"
+                };
+
+                let resolved_model =
+                    resolve_gguf_model_path(&req.model).unwrap_or_else(|_| req.model.clone());
+                let is_config_json = resolved_model.to_ascii_lowercase().ends_with(".json");
+
+                let build_args_for_target = |model_arg: String, cvec_arg: Option<String>| -> Vec<String> {
+                    let mut v = vec![
+                        "serve".into(),
+                        "--host".into(),
+                        "127.0.0.1".into(),
+                        "--port".into(),
+                        port.to_string(),
+                    ];
+                    if is_config_json {
+                        v.push("--config".into());
+                        v.push(model_arg);
+                    } else {
+                        v.push("--model".into());
+                        v.push(model_arg);
+                    }
+                    v.push("--max-context".into());
+                    v.push(tundra_ctx.to_string());
+                    v.push("--parallel".into());
+                    v.push(parallel.to_string());
+                    v.push("--kv-type".into());
+                    v.push(kv_type.to_string());
+                    v.push("--offload".into());
+                    v.push(offload.to_string());
+                    v.push("--specdec".into());
+                    v.push(specdec.to_string());
+                    if let Some(tp) = req.freetoken_tp_size.filter(|&t| matches!(t, 1 | 2 | 4)) {
+                        if tp > 1 {
+                            v.push("--tp".into());
+                            v.push(tp.to_string());
+                        }
+                    }
+                    if let Some(cvec_val) = cvec_arg {
+                        v.push("--cvec".into());
+                        v.push(cvec_val);
+                        if let Some((lo, hi)) = req.control_vector_layer_range {
+                            let start = lo.min(hi).clamp(1, 512);
+                            let end = lo.max(hi).clamp(start, 512);
+                            v.push("--cvec-layers".into());
+                            v.push(format!("{start}:{end}"));
+                        }
+                    }
+                    v
+                };
+
+                let cvec_spec = req
+                    .control_vector_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|p| {
+                        let resolved = resolve_gguf_model_path(p).unwrap_or_else(|_| p.to_string());
+                        let scale = req
+                            .control_vector_scale
+                            .filter(|s| s.is_finite())
+                            .unwrap_or(1.0)
+                            .clamp(-4.0, 4.0);
+                        (resolved, scale)
+                    });
+                if let Some((ref cp, _)) = cvec_spec {
+                    validate_safe_cli_value_arg("control_vector_path", cp)?;
+                }
+
+                applied.push("tundra_mit_ampere_sm86_sm80_engine=on".into());
+                applied.push(format!("tundra_kv_type={kv_type},offload={offload},specdec={specdec},ctx={tundra_ctx}"));
+                if let Some((_, scale)) = cvec_spec {
+                    applied.push(format!("tundra_runtime_cvec_scale={scale:.2}"));
+                }
+
+                let (program, args) = if let Some(native_bin) =
+                    resolve_binary_path("RUSTMESH_TUNDRA_BIN", "tundra")
+                {
+                    let cvec_arg = cvec_spec
+                        .as_ref()
+                        .map(|(p, scale)| format!("{p}:{scale:.3}"));
+                    (
+                        native_bin,
+                        build_args_for_target(resolved_model.clone(), cvec_arg),
+                    )
+                } else if cfg!(target_os = "windows") {
+                    let wsl = resolve_binary_path("RUSTMESH_WSL_BIN", "wsl").ok_or_else(|| {
+                        "Neither native 'tundra' nor 'wsl' bridge found on PATH or RUSTMESH_TUNDRA_BIN."
+                            .to_string()
+                    })?;
+                    let distro = req.wsl_distro.as_deref().unwrap_or("Ubuntu").trim();
+                    if !is_safe_wsl_distro(distro) {
+                        return Err(format!("Invalid WSL2 distro name '{distro}'."));
+                    }
+                    let wsl_model = windows_path_to_wsl(&resolved_model);
+                    let wsl_cvec = cvec_spec
+                        .as_ref()
+                        .map(|(p, scale)| format!("{}:{scale:.3}", windows_path_to_wsl(p)));
+                    let mut wsl_args = vec![
+                        "-d".into(),
+                        distro.to_string(),
+                        "--".into(),
+                        "tundra".into(),
+                    ];
+                    wsl_args.extend(build_args_for_target(wsl_model, wsl_cvec));
+                    applied.push(format!("wsl2_cuda_bridge_distro={distro}"));
+                    (wsl, wsl_args)
+                } else {
+                    return Err(
+                        "Native 'tundra' binary not found on PATH or RUSTMESH_TUNDRA_BIN."
+                            .to_string(),
+                    );
+                };
+
+                Ok(BuiltLaunchCommand {
+                    engine,
+                    program,
+                    args,
+                    loopback_port: port,
+                    base_url: format!("http://127.0.0.1:{port}/v1"),
+                    applied_optimisations: applied,
+                    resolved_model,
                     rpc_peers: clean_peers,
                 })
             }

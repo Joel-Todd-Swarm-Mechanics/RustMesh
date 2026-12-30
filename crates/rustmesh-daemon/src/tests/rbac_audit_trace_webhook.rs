@@ -246,3 +246,153 @@ async fn w3c_traceparent_preserves_trace_id_and_hmac_webhook_delivers_signed_pay
     );
     assert_eq!(got_sig, expected_sig);
 }
+
+#[tokio::test]
+async fn streamable_http_mcp_enforces_rbac_read_only_and_dispatches_tools_in_process() {
+    let (addr, client, _hub) =
+        spawn_test_daemon_opts("http://127.0.0.1:1/v1".to_string(), Some("mcp-admin-secret".into()))
+            .await;
+
+    // 1. Unauthenticated POST /mcp is rejected with 401 when RBAC is enforced
+    let unauth = client
+        .post(format!("http://{addr}/mcp"))
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // 2. Authenticated GET /mcp returns 405 Method Not Allowed with Allow: POST
+    let get_resp = client
+        .get(format!("http://{addr}/mcp"))
+        .bearer_auth("mcp-admin-secret")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(get_resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        get_resp.headers().get(header::ALLOW).and_then(|v| v.to_str().ok()),
+        Some("POST")
+    );
+
+    // 3. Authenticated initialize returns MCP 2025-03-26 serverInfo + protocol header
+    let init_resp = client
+        .post(format!("http://{addr}/mcp"))
+        .bearer_auth("mcp-admin-secret")
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(init_resp.status(), StatusCode::OK);
+    assert_eq!(
+        init_resp
+            .headers()
+            .get("mcp-protocol-version")
+            .and_then(|v| v.to_str().ok()),
+        Some("2025-03-26")
+    );
+    let init_json: Value = init_resp.json().await.unwrap();
+    assert_eq!(init_json["result"]["serverInfo"]["name"], "rustmesh-mcp");
+
+    // 4. JSON-RPC notification returns 202 Accepted
+    let notif = client
+        .post(format!("http://{addr}/mcp"))
+        .bearer_auth("mcp-admin-secret")
+        .json(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(notif.status(), StatusCode::ACCEPTED);
+
+    // 5. Full tools/list returns all 7 tools; ?read_only=1 returns 4 read-only tools and blocks spawn_worker
+    let list_all: Value = client
+        .post(format!("http://{addr}/mcp"))
+        .bearer_auth("mcp-admin-secret")
+        .json(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list_all["result"]["tools"].as_array().unwrap().len(), 7);
+
+    let list_ro: Value = client
+        .post(format!("http://{addr}/mcp?read_only=1"))
+        .bearer_auth("mcp-admin-secret")
+        .json(&json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list_ro["result"]["tools"].as_array().unwrap().len(), 4);
+
+    let blocked_write: Value = client
+        .post(format!("http://{addr}/mcp?read_only=1"))
+        .bearer_auth("mcp-admin-secret")
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "spawn_worker", "arguments": {"worker_id": "w1", "model": "x.gguf"}}
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(blocked_write["result"]["isError"], true);
+
+    // 6. Live in-process tools/call cluster_status succeeds with real daemon state
+    let status_call: Value = client
+        .post(format!("http://{addr}/mcp"))
+        .bearer_auth("mcp-admin-secret")
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "cluster_status", "arguments": {}}
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status_call["result"]["isError"], false);
+    let inner: Value =
+        serde_json::from_str(status_call["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap();
+    assert_eq!(inner["http_status"], 200);
+    assert_eq!(inner["data"]["ok"], true);
+
+    // 7. HorizonKV status endpoint returns cached snapshot quickly on consecutive reads
+    let hkv1: Value = client
+        .get(format!("http://{addr}/v1/rustmesh/horizon-kv/status"))
+        .bearer_auth("mcp-admin-secret")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(hkv1["ok"], true);
+    let t_cached = std::time::Instant::now();
+    let hkv2: Value = client
+        .get(format!("http://{addr}/v1/rustmesh/horizon-kv/status"))
+        .bearer_auth("mcp-admin-secret")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(hkv2["checked_at_utc"], hkv1["checked_at_utc"]);
+    assert!(
+        t_cached.elapsed() < Duration::from_millis(250),
+        "cached horizon-kv status read should complete rapidly"
+    );
+}

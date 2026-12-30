@@ -174,6 +174,86 @@ fn local_only_excludes_live_wan_tunnels() -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+/// Returns `true` when any message `content` array carries multimodal image content
+/// (OpenAI `image_url`, Responses `input_image`, Anthropic `image`, or image `source` blocks).
+pub(crate) fn request_contains_vision_input(payload: &Value) -> bool {
+    let Some(msgs) = payload.get("messages").and_then(Value::as_array) else {
+        return false;
+    };
+    for m in msgs {
+        let Some(arr) = m.get("content").and_then(Value::as_array) else {
+            continue;
+        };
+        for blk in arr {
+            if let Some(ty) = blk.get("type").and_then(Value::as_str) {
+                if matches!(ty, "image_url" | "input_image" | "image") {
+                    return true;
+                }
+            }
+            if blk.get("image_url").is_some() {
+                return true;
+            }
+            if let Some(src) = blk.get("source").and_then(Value::as_object) {
+                let is_img_media = src
+                    .get("media_type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|mt| mt.trim().to_ascii_lowercase().starts_with("image/"));
+                let is_img_kind = src
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("base64") || t.eq_ignore_ascii_case("url"));
+                if is_img_media || (is_img_kind && src.get("data").or_else(|| src.get("url")).is_some()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn request_contains_vision_input_distinguishes_text_and_multimodal_blocks() {
+    let text_only = json!({
+        "model": "rustmesh-auto",
+        "messages": [
+            {"role": "system", "content": "You are helpful."},
+            {"role": "user", "content": "Hello world"},
+            {"role": "user", "content": [{"type": "text", "text": "Plain array text"}]}
+        ]
+    });
+    assert!(!request_contains_vision_input(&text_only));
+
+    let openai_image = json!({
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Describe this"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+            ]
+        }]
+    });
+    assert!(request_contains_vision_input(&openai_image));
+
+    let responses_input_image = json!({
+        "messages": [{
+            "role": "user",
+            "content": [{"type": "input_image", "image_url": "https://example.invalid/a.png"}]
+        }]
+    });
+    assert!(request_contains_vision_input(&responses_input_image));
+
+    let anthropic_image = json!({
+        "messages": [{
+            "role": "user",
+            "content": [{
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/jpeg", "data": "AAAA"}
+            }]
+        }]
+    });
+    assert!(request_contains_vision_input(&anthropic_image));
+}
+
 /// Extracts plain text across both string `content` AND OpenAI/Anthropic multimodal structured
 /// content arrays (`[{"type":"text","text":"..."}]`) plus tool-call JSON arguments (`P0-09` fix).
 pub(crate) fn extract_all_prompt_text(payload: &Value) -> String {
@@ -208,7 +288,12 @@ pub(crate) fn extract_all_prompt_text(payload: &Value) -> String {
                                 if !t.is_empty() {
                                     parts.push(t.to_string());
                                 }
-                            } else if blk.get("type").and_then(Value::as_str) == Some("image_url") {
+                            } else if blk
+                                .get("type")
+                                .and_then(Value::as_str)
+                                .is_some_and(|t| matches!(t, "image_url" | "input_image" | "image"))
+                                || blk.get("image_url").is_some()
+                            {
                                 // Reserve ~256 visual tokens per image block in token estimation
                                 parts.push("[image_block_256_tokens]".repeat(42));
                             }
@@ -843,6 +928,45 @@ pub(crate) async fn v1_chat_completions_handler(
     // original request clock for end-to-end timings and a separate process
     // ownership check for both normal responses and streaming completions.
     let mut managed_since = t0;
+
+    // Zero-VRAM On-Demand Vision (`mmproj`) Lifecycle:
+    // Text-only turns NEVER load `--mmproj` (0.00 GiB retained vision VRAM).
+    // When an incoming turn carries image input and no vision-capable managed worker is selected,
+    // transparently reuse a warm vision worker or spawn an ephemeral on-demand vision worker
+    // (`idle_ttl_secs = 45`, `keep_warm = false`) that auto-reaps back to 0.00 GiB VRAM when idle.
+    let wants_vision = request_contains_vision_input(&payload);
+    if wants_vision
+        && !skip_saturated_local_managed
+        && explicit_worker_id.is_none()
+        && pinned_pid.is_none()
+        && managed_target
+            .as_ref()
+            .is_none_or(|t| !t.vision_mmproj_loaded)
+    {
+        let active_resolved = managed_target
+            .as_ref()
+            .map(|t| t.resolved_model.clone())
+            .filter(|s| !s.is_empty());
+        let budget = chat_attempt_budget(slo_budget_ms, t0.elapsed()).unwrap_or_default();
+        if let Ok(Some(vision_target)) = tokio::time::timeout(
+            budget,
+            Box::pin(v2_features::try_spawn_ondemand_vision_worker(
+                &st,
+                &chosen_model,
+                active_resolved.as_deref(),
+                &headers,
+                required_context,
+                free_mib,
+                !hub_local_gpu_excluded,
+            )),
+        )
+        .await
+        {
+            managed_target = Some(vision_target);
+            managed_since = Instant::now();
+        }
+    }
+
     let mut jit_peer = None;
     let mut prompt_size = None;
     let mut rejected: Option<prompt_sizing::PromptSize> = None;

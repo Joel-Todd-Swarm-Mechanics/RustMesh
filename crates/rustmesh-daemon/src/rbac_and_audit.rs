@@ -710,7 +710,7 @@ pub(crate) fn should_audit_request(method: &axum::http::Method, path: &str, stat
     if method == axum::http::Method::GET {
         return false;
     }
-    path.starts_with("/v1/rustmesh/") || path.starts_with("/v1/meshborne/")
+    path == "/mcp" || path.starts_with("/v1/rustmesh/") || path.starts_with("/v1/meshborne/")
 }
 
 fn hash_salted_token(token_id: &str, raw_token: &str) -> String {

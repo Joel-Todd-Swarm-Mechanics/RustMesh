@@ -2134,7 +2134,8 @@ pub(crate) async fn spawn_managed_worker(
             RealEngineKind::LlamaServer
             | RealEngineKind::LlamaServerRpc
             | RealEngineKind::Betelgeuse
-            | RealEngineKind::Strata => ManagedInferenceBackend::LlamaCppRpcCluster,
+            | RealEngineKind::Strata
+            | RealEngineKind::Tundra => ManagedInferenceBackend::LlamaCppRpcCluster,
             RealEngineKind::IkLlamaCpp => ManagedInferenceBackend::IkLlamaPascalDp4a,
             RealEngineKind::MistralRs => ManagedInferenceBackend::MistralRsNative,
             RealEngineKind::MlxJaccl => ManagedInferenceBackend::MlxJacclAppleSilicon,
@@ -2513,6 +2514,7 @@ pub(crate) async fn acquire_lease_handler(
     let req = LeaseRequest {
         project_id: payload
             .get("project_id")
+            .or_else(|| payload.get("project"))
             .and_then(Value::as_str)
             .unwrap_or("workstation_project")
             .to_string(),
@@ -2525,6 +2527,12 @@ pub(crate) async fn acquire_lease_handler(
         requested_model_weight_gb: payload
             .get("requested_model_weight_gb")
             .and_then(Value::as_f64)
+            .or_else(|| {
+                payload
+                    .get("vram_mib")
+                    .and_then(Value::as_f64)
+                    .map(|mib| ((mib / 1024.0) * 100.0).round() / 100.0)
+            })
             .unwrap_or(8.5),
         requested_context_tokens: payload
             .get("requested_context_tokens")

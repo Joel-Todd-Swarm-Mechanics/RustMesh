@@ -331,6 +331,7 @@ impl RustMeshStudioApp {
             let c = self.local_load_cvec_path.trim();
             (!c.is_empty()).then(|| (c.to_string(), self.local_load_cvec_scale.clamp(-4.0, 4.0)))
         };
+        let matched_mmproj = resolve_matched_mmproj_for_model(&mdl, snap);
         let file_bytes = if local_file {
             rustmesh_core::total_gguf_model_bytes(p)
         } else {
@@ -415,6 +416,11 @@ impl RustMeshStudioApp {
                         obj.insert("control_vector_scale".into(), json!(cv_scale));
                     }
                 }
+                apply_vision_mode_to_spawn_payload(
+                    &mut body,
+                    &self.local_load_vision_mode,
+                    matched_mmproj.as_deref(),
+                );
                 self.backend.dispatch(StudioAction::PostJson {
                     label: format!("Load on hub with GPU + RAM ({base_name})"),
                     path: "/v1/rustmesh/engines/freetoken/serve".into(),
@@ -464,6 +470,11 @@ impl RustMeshStudioApp {
                         obj.insert("control_vector_scale".into(), json!(cv_scale));
                     }
                 }
+                apply_vision_mode_to_spawn_payload(
+                    &mut body,
+                    &self.local_load_vision_mode,
+                    matched_mmproj.as_deref(),
+                );
                 self.backend.dispatch(StudioAction::PostJson {
                     label: format!("Launch Mesh Split ({base_name})"),
                     path: "/v1/rustmesh/workers/spawn".into(),
@@ -492,6 +503,11 @@ impl RustMeshStudioApp {
                         obj.insert("control_vector_scale".into(), json!(cv_scale));
                     }
                 }
+                apply_vision_mode_to_spawn_payload(
+                    &mut body,
+                    &self.local_load_vision_mode,
+                    matched_mmproj.as_deref(),
+                );
                 self.backend.dispatch(StudioAction::PostJson {
                     label: format!("Load on Primary Hub ({base_name})"),
                     path: "/v1/rustmesh/workers/spawn".into(),
@@ -547,6 +563,42 @@ impl RustMeshStudioApp {
                 "Run a model",
                 "Choose where to run it, then check the placement and memory estimate.",
             );
+            if snap.online {
+                let vision_lc = snap.compute_state.pointer("/vision_lifecycle");
+                let active_vision = vision_lc
+                    .and_then(|v| v.get("active_vision_workers"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let detected_mmproj = vision_lc
+                    .and_then(|v| v.get("detected_mmproj_count"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let retained_vram = vision_lc
+                    .and_then(|v| v.get("retained_vision_vram_mib"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                ui.horizontal_wrapped(|ui| {
+                    if active_vision > 0 {
+                        let lbl = if retained_vram > 0 {
+                            format!(
+                                "VISION: ACTIVE ({active_vision} WORKER · {retained_vram} MiB GPU)"
+                            )
+                        } else {
+                            format!("VISION: ACTIVE ({active_vision} WORKER · 0 MiB GPU)")
+                        };
+                        badge(
+                            ui,
+                            &lbl,
+                            if retained_vram > 0 { BRAND_AMBER } else { STATE_OK },
+                        );
+                    } else if detected_mmproj > 0 {
+                        badge(ui, "VISION: ON-DEMAND (0 MiB IDLE)", STATE_OK);
+                    } else {
+                        badge(ui, "VISION: NO MMPROJ ON DISK", TEXT_DIM);
+                    }
+                });
+                ui.add_space(4.0);
+            }
 
             // ================================================================
             // STEP 1: "WHERE TO RUN" TARGET MACHINE SELECTOR (Default: Hub!)
@@ -1352,6 +1404,9 @@ impl RustMeshStudioApp {
             let has_custom_overrides = (!kv_managed_by_engine && self.local_load_kv_quant != "auto")
                 || (!whole_remote && (!self.local_load_draft_path.trim().is_empty()
                     || !self.local_load_cvec_path.trim().is_empty()
+                    || (!cpu_only
+                        && plan.resolved_engine_id != "rustmesh_native"
+                        && self.local_load_vision_mode != "on_demand_zero_vram")
                     || self.ft_moe_strategy != "auto"
                     || self.magnitude_port != 10_100));
 
@@ -1525,6 +1580,85 @@ impl RustMeshStudioApp {
                                 }
                             }
                         });
+                        if !whole_remote
+                            && !cpu_only
+                            && plan.resolved_engine_id != "rustmesh_native"
+                            && plan.resolved_engine_id != "magnitude_3tier"
+                        {
+                            let matched_mmproj =
+                                resolve_matched_mmproj_for_model(&active_model_str, snap);
+                            let has_mmproj = matched_mmproj.is_some();
+                            if !has_mmproj && self.local_load_vision_mode != "on_demand_zero_vram" {
+                                self.local_load_vision_mode = "on_demand_zero_vram".to_string();
+                            }
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new("Vision projector mode:")
+                                        .color(TEXT_MUTED)
+                                        .size(11.5),
+                                );
+                                if ui
+                                    .selectable_label(
+                                        self.local_load_vision_mode == "on_demand_zero_vram",
+                                        "On-demand 0 VRAM",
+                                    )
+                                    .on_hover_text(
+                                        "Default: keeps 0 MiB vision VRAM on text turns and auto-spawns a short-lived vision worker on image turns.",
+                                    )
+                                    .clicked()
+                                {
+                                    self.local_load_vision_mode = "on_demand_zero_vram".to_string();
+                                }
+                                let cpu_resp = ui
+                                    .add_enabled_ui(has_mmproj, |ui| {
+                                        ui.selectable_label(
+                                            self.local_load_vision_mode == "cpu_offload",
+                                            "CPU offload",
+                                        )
+                                    })
+                                    .inner
+                                    .on_hover_text(
+                                        "Load the matched mmproj-*.gguf projector in host CPU RAM (--no-mmproj-offload) to keep GPU VRAM free.",
+                                    )
+                                    .on_disabled_hover_text(
+                                        "Select a model with a matching local mmproj-*.gguf projector to enable CPU offload.",
+                                    );
+                                if has_mmproj && cpu_resp.clicked() {
+                                    self.local_load_vision_mode = "cpu_offload".to_string();
+                                }
+                                let gpu_resp = ui
+                                    .add_enabled_ui(has_mmproj, |ui| {
+                                        ui.selectable_label(
+                                            self.local_load_vision_mode == "pinned_gpu",
+                                            "Pin on GPU",
+                                        )
+                                    })
+                                    .inner
+                                    .on_hover_text(
+                                        "Pin the matched mmproj-*.gguf projector on GPU VRAM for lowest-latency multimodal turns.",
+                                    )
+                                    .on_disabled_hover_text(
+                                        "Select a model with a matching local mmproj-*.gguf projector to pin on GPU.",
+                                    );
+                                if has_mmproj && gpu_resp.clicked() {
+                                    self.local_load_vision_mode = "pinned_gpu".to_string();
+                                }
+                                if let Some(ref mp) = matched_mmproj {
+                                    badge(
+                                        ui,
+                                        &format!("Projector: {}", rustmesh_core::cross_os_file_name(mp)),
+                                        STATE_OK,
+                                    );
+                                } else if !active_model_str.is_empty() {
+                                    ui.label(
+                                        RichText::new("No matching local mmproj-*.gguf detected")
+                                            .color(TEXT_DIM)
+                                            .size(10.5),
+                                    );
+                                }
+                            });
+                        }
                         ui.add_space(8.0);
                         if !whole_remote && !cpu_only && matches!(self.load_target_scope, LoadTargetScope::LocalHubOnly) {
                             self.render_elastic_moe_card(ui, snap);
@@ -2095,6 +2229,58 @@ fn render_smart_fit_plan_card(
                 }
             }
         });
+}
+
+pub(crate) fn resolve_matched_mmproj_for_model(
+    model_path: &str,
+    snap: &ClusterLiveSnapshot,
+) -> Option<String> {
+    let trimmed = model_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let available: Vec<String> = snap
+        .fleet_models
+        .get("models")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    m.get("full_path")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| m.get("file_name").and_then(Value::as_str))
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    rustmesh_core::auto_match_vision_mmproj(trimmed, &available)
+}
+
+pub(crate) fn apply_vision_mode_to_spawn_payload(
+    body: &mut Value,
+    vision_mode: &str,
+    matched_mmproj: Option<&str>,
+) {
+    let Some(obj) = body.as_object_mut() else {
+        return;
+    };
+    let Some(mmproj) = matched_mmproj.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    match rustmesh_core::VisionLifecycleMode::from_str_lossy(vision_mode) {
+        rustmesh_core::VisionLifecycleMode::CpuOffload => {
+            obj.insert("mmproj_path".into(), json!(mmproj));
+            obj.insert("no_mmproj_offload".into(), json!(true));
+        }
+        rustmesh_core::VisionLifecycleMode::PinnedGpu => {
+            obj.insert("mmproj_path".into(), json!(mmproj));
+            obj.insert("no_mmproj_offload".into(), json!(false));
+        }
+        rustmesh_core::VisionLifecycleMode::OnDemandZeroVram
+        | rustmesh_core::VisionLifecycleMode::Disabled => {}
+    }
 }
 
 fn sanitize_worker_slug(raw: &str) -> String {

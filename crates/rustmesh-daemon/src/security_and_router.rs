@@ -475,6 +475,7 @@ fn refresh_live_local_engine_names_sync() -> Vec<String> {
             "freetoken",
             "betelgeuse",
             "strata",
+            "tundra",
             "warpgrid",
             "ik_llama_cpp",
             "mistral_rs",
@@ -986,6 +987,7 @@ pub(crate) fn build_router(state: DaemonState) -> Router {
         .route("/v1/rustmesh/compute-state", get(compute_state_with_hub_identity_handler))
         .route("/v1/meshborne/compute-state", get(compute_state_with_hub_identity_handler))
         .route("/v1/rustmesh/ws", get(ws_stream::ws_telemetry_handler))
+        .route("/mcp", get(mcp_http_get_handler).post(mcp_http_post_handler))
         .route("/v1/rustmesh/endpoints", get(endpoints_catalog_handler))
         .route("/v1/rustmesh/openapi.json", get(openapi_spec_handler))
         .route("/v1/rustmesh/diagnostics", get(cluster_diagnostics_handler))

@@ -855,6 +855,8 @@ impl RealProcessSupervisor {
                     if keep_mmproj_on_cpu {
                         args.push("--no-mmproj-offload".into());
                         applied.push("mmproj_cpu_offload=preserve_moe_cache_vram".into());
+                    } else {
+                        applied.push("mmproj_vision_pinned_gpu=on".into());
                     }
                 }
                 if let Some(cvec) = req

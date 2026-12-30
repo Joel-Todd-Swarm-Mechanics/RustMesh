@@ -535,6 +535,9 @@ impl RealProcessSupervisor {
             applied_optimisations: launch.applied_optimisations.clone(),
             estimated_vram_mib: est_vram,
             uses_local_hub_gpu: launch.uses_local_hub_gpu(),
+            vision_mmproj_loaded: launch.vision_mmproj_loaded(),
+            vision_lifecycle_mode: launch.vision_lifecycle_mode(),
+            vision_mmproj_vram_mib: launch.vision_mmproj_vram_mib(),
             host_load: reserves_host_memory(req),
             slot_context: launch.slot_context(),
             idle_ttl_secs: idle_ttl,
@@ -673,6 +676,11 @@ impl RealProcessSupervisor {
             applied_optimisations,
             estimated_vram_mib,
             uses_local_hub_gpu: true,
+            vision_mmproj_loaded: false,
+            vision_lifecycle_mode: rustmesh_core::VisionLifecycleMode::OnDemandZeroVram
+                .as_str()
+                .to_string(),
+            vision_mmproj_vram_mib: 0,
             host_load: false,
             slot_context: None,
             idle_ttl_secs: 0,
@@ -975,6 +983,71 @@ impl RealProcessSupervisor {
             rpc_peers: w.rpc_peers.clone(),
             applied_optimisations: w.applied_optimisations.clone(),
             uses_local_hub_gpu: w.uses_local_hub_gpu,
+            vision_mmproj_loaded: w.vision_mmproj_loaded,
+            vision_lifecycle_mode: w.vision_lifecycle_mode.clone(),
+            resolved_model: w.resolved_model.clone(),
+        })
+    }
+
+    /// Selects an already-ready worker with `--mmproj` loaded for `requested_model`
+    /// (enabling zero-respawn reuse of warm ephemeral or pinned vision workers).
+    pub(crate) fn peek_vision_chat_route(
+        &mut self,
+        requested_model: &str,
+        explicit_worker_id: Option<&str>,
+        allowed_rpc: Option<&std::collections::HashSet<String>>,
+        required_context: u32,
+        allow_hub: bool,
+    ) -> Option<RoutedWorkerTarget> {
+        self.reap_exited();
+        let eligible = |w: &LiveChildWorker| {
+            w.ready
+                && w.vision_mmproj_loaded
+                && (allow_hub || !w.uses_local_hub_gpu)
+                && w.slot_context.is_none_or(|limit| required_context <= limit)
+                && allowed_rpc.is_none_or(|endpoints| {
+                    (w.engine != RealEngineKind::LlamaServerRpc || !w.rpc_peers.is_empty())
+                        && w.rpc_peers.iter().all(|rpc| endpoints.contains(rpc))
+                })
+        };
+        let found_key = if let Some(wid) =
+            explicit_worker_id.map(str::trim).filter(|s| !s.is_empty())
+        {
+            self.workers
+                .get(wid)
+                .filter(|w| eligible(w))
+                .map(|w| w.worker_id.clone())
+        } else {
+            let low = requested_model.trim().to_ascii_lowercase();
+            let is_auto = low.is_empty()
+                || low == "rustmesh-auto"
+                || low == "auto"
+                || low == "meshborne-auto";
+            self.workers
+                .values()
+                .filter(|w| {
+                    eligible(w)
+                        && (is_auto
+                            || w.served_model_alias.eq_ignore_ascii_case(&low)
+                            || w.worker_id.eq_ignore_ascii_case(&low)
+                            || crate::v2_features::matches_model_filename(&w.resolved_model, &low))
+                })
+                .min_by_key(|w| w.requests_served)
+                .map(|w| w.worker_id.clone())
+        }?;
+        let w = self.workers.get(&found_key)?;
+        Some(RoutedWorkerTarget {
+            worker_id: w.worker_id.clone(),
+            engine: w.engine,
+            pid: w.pid,
+            base_url: w.base_url.clone(),
+            served_model_alias: w.served_model_alias.clone(),
+            rpc_peers: w.rpc_peers.clone(),
+            applied_optimisations: w.applied_optimisations.clone(),
+            uses_local_hub_gpu: w.uses_local_hub_gpu,
+            vision_mmproj_loaded: w.vision_mmproj_loaded,
+            vision_lifecycle_mode: w.vision_lifecycle_mode.clone(),
+            resolved_model: w.resolved_model.clone(),
         })
     }
 
@@ -1175,6 +1248,7 @@ impl RealProcessSupervisor {
                 None => None,
             })
             .collect();
+        let mut stale_logs: Vec<PathBuf> = Vec::new();
         for id in &dead {
             if let Some(mut w) = self.workers.remove(id) {
                 if let Some(p) = w.stderr_log_path.take() {
@@ -1190,9 +1264,18 @@ impl RealProcessSupervisor {
                         }
                     }
                     self.last_exited_stderr.insert(id.clone(), recorded);
-                    let _ = std::fs::remove_file(p);
+                    stale_logs.push(p);
                 }
             }
+        }
+        if !stale_logs.is_empty() {
+            let _ = std::thread::Builder::new()
+                .name("rustmesh-reap-unlink".into())
+                .spawn(move || {
+                    for p in stale_logs {
+                        let _ = std::fs::remove_file(p);
+                    }
+                });
         }
         dead
     }

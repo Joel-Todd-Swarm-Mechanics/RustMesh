@@ -236,6 +236,7 @@ pub(crate) async fn kv_sessions_save_handler(
 
     match persist_res {
         Ok(Ok(meta)) => {
+            crate::routes_diagnostics::invalidate_horizon_kv_status_cache();
             let _ = st.ws_notify.send(());
             let msg = format!(
                 "Saved KV session '{}' ({} tokens, {:.2} MiB -> {:.2} MiB, {:.2}x via {}) in {:.1} ms.",
@@ -422,6 +423,7 @@ pub(crate) async fn kv_sessions_delete_handler(
             });
         }
     }
+    crate::routes_diagnostics::invalidate_horizon_kv_status_cache();
     let _ = st.ws_notify.send(());
     Json(json!({
         "ok": true,

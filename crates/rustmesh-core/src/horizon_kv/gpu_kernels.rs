@@ -17,6 +17,15 @@ use serde::{Deserialize, Serialize};
 ))]
 use super::qbox::{higham_f32_margin_coeff, split_decode_query};
 use super::qbox::score_decode_boxes_cpu;
+#[cfg(any(
+    target_os = "macos",
+    all(
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    )
+))]
+use super::turboquant::{LLOYD_MAX_3BIT, LLOYD_MAX_4BIT, TurboQuantPrecision, TurboQuantVector};
+use super::turboquant::{PackedTurboQuantKeys, TurboQuantPreparedQuery};
 
 /// Embedded Apple Silicon Metal 3.x shader source for HorizonKV `QBox` SIMD-group scoring.
 pub const QBOX_METAL_SHADER_SRC: &str = include_str!("qbox.metal");
@@ -44,7 +53,11 @@ mod cuda_qbox {
 
     use libloading::Library;
 
-    use super::{higham_f32_margin_coeff, score_decode_boxes_cpu, split_decode_query, QBOX_CUDA_PTX_SRC};
+    use super::{
+        higham_f32_margin_coeff, score_decode_boxes_cpu, split_decode_query, LLOYD_MAX_3BIT,
+        LLOYD_MAX_4BIT, PackedTurboQuantKeys, TurboQuantPrecision, TurboQuantPreparedQuery,
+        TurboQuantVector, QBOX_CUDA_PTX_SRC,
+    };
 
     type CuResult = i32;
     type Arg = *mut c_void;
@@ -165,7 +178,23 @@ mod cuda_qbox {
         q_cap_dim: usize,
     }
 
-    /// Live NVIDIA CUDA Driver API scorer for HorizonKV `qbox.ptx`.
+    /// Persistent GPU-resident cache for packed TurboQuant keys so repeated decode queries
+    /// upload ONLY the tiny rotated query tiles (`[q_polar | q_qjl]`).
+    struct CachedGpuTurboQuant {
+        fingerprint: u64,
+        precision: TurboQuantPrecision,
+        num_keys: usize,
+        n_tiles: usize,
+        code_stride: usize,
+        d_codes: u64,
+        d_rms: u64,
+        d_qjl_res_norm: u64,
+        d_qjl_signs: u64,
+        d_out_scores: u64,
+        d_q_packed: u64,
+    }
+
+    /// Live NVIDIA CUDA Driver API scorer for HorizonKV `qbox.ptx` (QBox + TurboQuant).
     pub struct CudaQBoxScorer {
         api: CuApi,
         device: i32,
@@ -173,9 +202,14 @@ mod cuda_qbox {
         module: usize,
         fn_decode: usize,
         fn_prefill: usize,
+        fn_tq_polar3: usize,
+        fn_tq_polar4: usize,
+        d_lut_3bit: u64,
+        d_lut_4bit: u64,
         pub device_name: String,
         pub parity_verified: bool,
         cache: Option<CachedGpuBoxes>,
+        tq_cache: Option<CachedGpuTurboQuant>,
     }
 
     // SAFETY: Exclusively owned behind a Mutex when shared; all CUDA calls push/pop the retained primary context.
@@ -215,9 +249,14 @@ mod cuda_qbox {
                 module: 0,
                 fn_decode: 0,
                 fn_prefill: 0,
+                fn_tq_polar3: 0,
+                fn_tq_polar4: 0,
+                d_lut_3bit: 0,
+                d_lut_4bit: 0,
                 device_name,
                 parity_verified: false,
                 cache: None,
+                tq_cache: None,
             };
 
             {
@@ -246,7 +285,35 @@ mod cuda_qbox {
                         ),
                         "find qbox_score_prefill",
                     )?;
+                    ok(
+                        (scorer.api.module_get_fn)(
+                            &mut scorer.fn_tq_polar3,
+                            scorer.module,
+                            c"turboquant_score_polar3".as_ptr().cast(),
+                        ),
+                        "find turboquant_score_polar3",
+                    )?;
+                    ok(
+                        (scorer.api.module_get_fn)(
+                            &mut scorer.fn_tq_polar4,
+                            scorer.module,
+                            c"turboquant_score_polar4".as_ptr().cast(),
+                        ),
+                        "find turboquant_score_polar4",
+                    )?;
                 }
+                scorer.d_lut_3bit = scorer.alloc_dev(size_of_val(&LLOYD_MAX_3BIT))?;
+                scorer.upload_raw(
+                    scorer.d_lut_3bit,
+                    LLOYD_MAX_3BIT.as_ptr().cast(),
+                    size_of_val(&LLOYD_MAX_3BIT),
+                )?;
+                scorer.d_lut_4bit = scorer.alloc_dev(size_of_val(&LLOYD_MAX_4BIT))?;
+                scorer.upload_raw(
+                    scorer.d_lut_4bit,
+                    LLOYD_MAX_4BIT.as_ptr().cast(),
+                    size_of_val(&LLOYD_MAX_4BIT),
+                )?;
             }
 
             // Mandatory live GPU parity gate before admission: compare CUDA PTX against CPU reference!
@@ -562,6 +629,203 @@ mod cuda_qbox {
             Ok(out_ub)
         }
 
+        fn free_tq_cache_locked(&mut self) {
+            if let Some(c) = self.tq_cache.take() {
+                // SAFETY: All pointers were allocated with `cuMemAlloc_v2` in `self.ctx`.
+                unsafe {
+                    for ptr in [
+                        c.d_codes,
+                        c.d_rms,
+                        c.d_qjl_res_norm,
+                        c.d_qjl_signs,
+                        c.d_out_scores,
+                        c.d_q_packed,
+                    ] {
+                        if ptr != 0 {
+                            let _ = (self.api.mem_free)(ptr);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn compute_tq_fingerprint(keys: &PackedTurboQuantKeys) -> u64 {
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            let mix = |acc: &mut u64, v: u64| {
+                *acc ^= v;
+                *acc = acc.wrapping_mul(0x0100_0000_01b3);
+            };
+            mix(&mut h, keys.precision as u64);
+            mix(&mut h, keys.num_keys as u64);
+            mix(&mut h, keys.n_tiles as u64);
+            mix(&mut h, keys.code_stride as u64);
+            mix(&mut h, keys.codes.as_ptr() as u64);
+            if let Some(&first) = keys.rms.first() {
+                mix(&mut h, u64::from(first.to_bits()));
+            }
+            if let Some(&mid) = keys.rms.get(keys.rms.len() / 2) {
+                mix(&mut h, u64::from(mid.to_bits()));
+            }
+            if let Some(&last) = keys.rms.last() {
+                mix(&mut h, u64::from(last.to_bits()));
+            }
+            if let Some(&c0) = keys.codes.first() {
+                mix(&mut h, u64::from(c0));
+            }
+            if let Some(&c1) = keys.codes.last() {
+                mix(&mut h, u64::from(c1));
+            }
+            if let Some(&s0) = keys.qjl_signs.first() {
+                mix(&mut h, s0);
+            }
+            if let Some(&s1) = keys.qjl_signs.last() {
+                mix(&mut h, s1);
+            }
+            h
+        }
+
+        fn ensure_tq_keys_uploaded(&mut self, keys: &PackedTurboQuantKeys) -> Result<(), String> {
+            let fp = Self::compute_tq_fingerprint(keys);
+            if let Some(ref c) = self.tq_cache {
+                if c.fingerprint == fp
+                    && c.precision == keys.precision
+                    && c.num_keys == keys.num_keys
+                    && c.n_tiles == keys.n_tiles
+                    && c.code_stride == keys.code_stride
+                {
+                    return Ok(());
+                }
+            }
+            self.free_tq_cache_locked();
+
+            let d_codes = self.alloc_dev(keys.codes.len())?;
+            let d_rms = self.alloc_dev(size_of_val(keys.rms.as_slice()))?;
+            let d_qjl_res_norm = self.alloc_dev(size_of_val(keys.qjl_res_norm.as_slice()))?;
+            let d_qjl_signs = self.alloc_dev(size_of_val(keys.qjl_signs.as_slice()))?;
+            let d_out_scores = self.alloc_dev(keys.num_keys * 4)?;
+            let d_q_packed = self.alloc_dev(keys.n_tiles * 64 * 2 * 4)?;
+
+            self.upload_raw(d_codes, keys.codes.as_ptr().cast(), keys.codes.len())?;
+            self.upload_raw(d_rms, keys.rms.as_ptr().cast(), size_of_val(keys.rms.as_slice()))?;
+            self.upload_raw(
+                d_qjl_res_norm,
+                keys.qjl_res_norm.as_ptr().cast(),
+                size_of_val(keys.qjl_res_norm.as_slice()),
+            )?;
+            self.upload_raw(
+                d_qjl_signs,
+                keys.qjl_signs.as_ptr().cast(),
+                size_of_val(keys.qjl_signs.as_slice()),
+            )?;
+
+            self.tq_cache = Some(CachedGpuTurboQuant {
+                fingerprint: fp,
+                precision: keys.precision,
+                num_keys: keys.num_keys,
+                n_tiles: keys.n_tiles,
+                code_stride: keys.code_stride,
+                d_codes,
+                d_rms,
+                d_qjl_res_norm,
+                d_qjl_signs,
+                d_out_scores,
+                d_q_packed,
+            });
+            Ok(())
+        }
+
+        /// Execute `turboquant_score_polar3` or `turboquant_score_polar4` on NVIDIA GPU
+        /// (reusing persistent GPU-resident packed keys across queries!).
+        pub fn score_turboquant(
+            &mut self,
+            pq: &TurboQuantPreparedQuery,
+            keys: &PackedTurboQuantKeys,
+        ) -> Result<Vec<f32>, String> {
+            if keys.num_keys == 0 || keys.n_tiles == 0 {
+                return Ok(Vec::new());
+            }
+            if pq.polar_tiles.len() < keys.n_tiles || pq.qjl_tiles.len() < keys.n_tiles {
+                return Err("TurboQuant query tile count smaller than packed key tile count".into());
+            }
+            let _g = self.bind()?;
+            self.ensure_tq_keys_uploaded(keys)?;
+
+            let Some(ref c) = self.tq_cache else {
+                return Err("CUDA TurboQuant cache missing".into());
+            };
+            let q_elems = keys.n_tiles * 64;
+            let mut q_packed = Vec::with_capacity(q_elems * 2);
+            for t in 0..keys.n_tiles {
+                q_packed.extend_from_slice(&pq.polar_tiles[t]);
+            }
+            for t in 0..keys.n_tiles {
+                q_packed.extend_from_slice(&pq.qjl_tiles[t]);
+            }
+            let q_stride = (q_elems * 4) as u64;
+            let mut d_q_polar = c.d_q_packed;
+            let mut d_q_qjl = c.d_q_packed + q_stride;
+            let mut d_lut = if keys.precision.is_3bit() {
+                self.d_lut_3bit
+            } else {
+                self.d_lut_4bit
+            };
+            let mut d_codes = c.d_codes;
+            let mut d_rms = c.d_rms;
+            let mut d_qjl_res_norm = c.d_qjl_res_norm;
+            let mut d_qjl_signs = c.d_qjl_signs;
+            let mut d_out_scores = c.d_out_scores;
+            let mut has_qjl_u32 = u32::from(keys.precision.has_qjl());
+            let mut n_tiles_u32 = keys.n_tiles as u32;
+            let mut num_keys_u32 = keys.num_keys as u32;
+            let func = if keys.precision.is_3bit() {
+                self.fn_tq_polar3
+            } else {
+                self.fn_tq_polar4
+            };
+
+            self.upload_raw(d_q_polar, q_packed.as_ptr().cast(), size_of_val(q_packed.as_slice()))?;
+
+            let mut params: [Arg; 11] = [
+                (&mut d_q_polar as *mut u64).cast(),
+                (&mut d_q_qjl as *mut u64).cast(),
+                (&mut d_lut as *mut u64).cast(),
+                (&mut d_codes as *mut u64).cast(),
+                (&mut d_rms as *mut u64).cast(),
+                (&mut d_qjl_res_norm as *mut u64).cast(),
+                (&mut d_qjl_signs as *mut u64).cast(),
+                (&mut d_out_scores as *mut u64).cast(),
+                (&mut has_qjl_u32 as *mut u32).cast(),
+                (&mut n_tiles_u32 as *mut u32).cast(),
+                (&mut num_keys_u32 as *mut u32).cast(),
+            ];
+
+            let grid_x = num_keys_u32.div_ceil(4);
+            // SAFETY: Valid compiled PTX kernel, valid device pointers and launch grid.
+            unsafe {
+                ok(
+                    (self.api.launch)(
+                        func,
+                        grid_x,
+                        1,
+                        1,
+                        128,
+                        1,
+                        1,
+                        0,
+                        0,
+                        params.as_mut_ptr(),
+                        std::ptr::null_mut(),
+                    ),
+                    "launch turboquant_score",
+                )?;
+                ok((self.api.ctx_sync)(), "cuCtxSynchronize")?;
+            }
+
+            let mut out_scores = vec![0.0f32; keys.num_keys];
+            self.download_f32(d_out_scores, &mut out_scores)?;
+            Ok(out_scores)
+        }
+
         fn verify_live_gpu_parity(&mut self) -> Result<(), String> {
             let dim = 128usize;
             let n = 16usize;
@@ -598,6 +862,38 @@ mod cuda_qbox {
                 }
             }
             self.free_cache_locked();
+
+            // Mandatory live GPU TurboQuant parity gate (Polar3 + Turbo4Qjl vs CPU reference)
+            let pq = TurboQuantPreparedQuery::from_query(&q);
+            let raw_keys: Vec<Vec<f32>> = (0..n)
+                .map(|k| {
+                    (0..dim)
+                        .map(|j| {
+                            let v = (((k * 11 + j * 5) as f32) * 0.09).cos() * 1.1;
+                            if j == 0 || j == 17 { v * 18.0 } else { v }
+                        })
+                        .collect()
+                })
+                .collect();
+            for prec in [TurboQuantPrecision::Polar3, TurboQuantPrecision::Turbo4Qjl] {
+                let tq_vecs: Vec<TurboQuantVector> = raw_keys
+                    .iter()
+                    .map(|k| TurboQuantVector::quantize(k, prec))
+                    .collect();
+                let packed = PackedTurboQuantKeys::from_vectors(&tq_vecs);
+                let cpu_sc = packed.score_cpu(&pq);
+                let gpu_sc = self.score_turboquant(&pq, &packed)?;
+                for i in 0..n {
+                    let diff = (cpu_sc[i] - gpu_sc[i]).abs();
+                    if !diff.is_finite() || diff > 1e-3 {
+                        return Err(format!(
+                            "CUDA TurboQuant {prec:?} parity check failed at key {i}: cpu={} vs gpu={}",
+                            cpu_sc[i], gpu_sc[i]
+                        ));
+                    }
+                }
+            }
+            self.free_tq_cache_locked();
             Ok(())
         }
     }
@@ -606,8 +902,15 @@ mod cuda_qbox {
         fn drop(&mut self) {
             if let Ok(_g) = self.bind() {
                 self.free_cache_locked();
-                // SAFETY: Unloading module owned by `self` in its retained context.
+                self.free_tq_cache_locked();
+                // SAFETY: Unloading module and freeing static LUTs owned by `self` in its retained context.
                 unsafe {
+                    if self.d_lut_3bit != 0 {
+                        let _ = (self.api.mem_free)(self.d_lut_3bit);
+                    }
+                    if self.d_lut_4bit != 0 {
+                        let _ = (self.api.mem_free)(self.d_lut_4bit);
+                    }
                     if self.module != 0 {
                         let _ = (self.api.module_unload)(self.module);
                     }
@@ -627,7 +930,9 @@ mod metal_qbox {
     use std::mem::size_of_val;
 
     use super::{
-        higham_f32_margin_coeff, score_decode_boxes_cpu, split_decode_query, QBOX_METAL_SHADER_SRC,
+        higham_f32_margin_coeff, score_decode_boxes_cpu, split_decode_query, LLOYD_MAX_3BIT,
+        LLOYD_MAX_4BIT, PackedTurboQuantKeys, TurboQuantPrecision, TurboQuantPreparedQuery,
+        TurboQuantVector, QBOX_METAL_SHADER_SRC,
     };
 
     type Id = *mut c_void;
@@ -647,6 +952,14 @@ mod metal_qbox {
         margin_coeff: f32,
         head_dim: u32,
         num_boxes: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct TurboQuantMetalParams {
+        has_qjl: u32,
+        n_tiles: u32,
+        num_keys: u32,
     }
 
     #[link(name = "Metal", kind = "framework")]
@@ -832,14 +1145,35 @@ mod metal_qbox {
         buf_out_mid: Id,
     }
 
+    /// Persistent Unified Memory (`MTLResourceStorageModeShared`) packed TurboQuant key buffers.
+    struct CachedMetalTurboQuant {
+        fingerprint: u64,
+        precision: TurboQuantPrecision,
+        num_keys: usize,
+        n_tiles: usize,
+        code_stride: usize,
+        buf_codes: Id,
+        buf_rms: Id,
+        buf_qjl_res_norm: Id,
+        buf_qjl_signs: Id,
+        buf_out_scores: Id,
+        buf_q_polar: Id,
+        buf_q_qjl: Id,
+    }
+
     pub struct MetalQBoxScorer {
         device: Id,
         queue: Id,
         pipe_decode: Id,
         pipe_prefill: Id,
+        pipe_tq_polar3: Id,
+        pipe_tq_polar4: Id,
+        buf_lut_3bit: Id,
+        buf_lut_4bit: Id,
         pub device_name: String,
         pub parity_verified: bool,
         cache: Option<CachedMetalBoxes>,
+        tq_cache: Option<CachedMetalTurboQuant>,
     }
 
     // SAFETY: Metal device/queue/pipeline objects are thread-safe per Apple Metal documentation;
@@ -850,7 +1184,17 @@ mod metal_qbox {
         pub fn open_default() -> Result<Self, String> {
             let _pool = AutoreleasePool::new();
             // SAFETY: Standard Apple Metal runtime initialization and shader compilation.
-            let (device, queue, pipe_decode, pipe_prefill, device_name) = unsafe {
+            let (
+                device,
+                queue,
+                pipe_decode,
+                pipe_prefill,
+                pipe_tq_polar3,
+                pipe_tq_polar4,
+                buf_lut_3bit,
+                buf_lut_4bit,
+                device_name,
+            ) = unsafe {
                 let device = MTLCreateSystemDefaultDevice();
                 if device.is_null() {
                     return Err("No Apple Metal GPU device found".into());
@@ -888,65 +1232,104 @@ mod metal_qbox {
                     return Err(format!("Metal MSL compile failed: {msg}"));
                 }
 
-                let fn_dec_name = ns_string("qbox_score_decode_metal")?;
-                let fn_dec = msg1_id(library, sel(c"newFunctionWithName:"), fn_dec_name);
-                let fn_pre_name = ns_string("qbox_score_prefill_metal")?;
-                let fn_pre = msg1_id(library, sel(c"newFunctionWithName:"), fn_pre_name);
-                if fn_dec.is_null() || fn_pre.is_null() {
-                    if !fn_dec.is_null() {
-                        objc_release(fn_dec);
-                    }
-                    if !fn_pre.is_null() {
-                        objc_release(fn_pre);
+                let fn_dec = msg1_id(library, sel(c"newFunctionWithName:"), ns_string("qbox_score_decode_metal")?);
+                let fn_pre = msg1_id(library, sel(c"newFunctionWithName:"), ns_string("qbox_score_prefill_metal")?);
+                let fn_tq3 = msg1_id(library, sel(c"newFunctionWithName:"), ns_string("turboquant_score_polar3_metal")?);
+                let fn_tq4 = msg1_id(library, sel(c"newFunctionWithName:"), ns_string("turboquant_score_polar4_metal")?);
+                if fn_dec.is_null() || fn_pre.is_null() || fn_tq3.is_null() || fn_tq4.is_null() {
+                    for f in [fn_dec, fn_pre, fn_tq3, fn_tq4] {
+                        if !f.is_null() {
+                            objc_release(f);
+                        }
                     }
                     objc_release(library);
                     objc_release(device);
-                    return Err("Missing Metal QBox kernel entry points".into());
+                    return Err("Missing Metal QBox/TurboQuant kernel entry points".into());
                 }
 
+                let s_pipe = sel(c"newComputePipelineStateWithFunction:error:");
                 let mut err_dec: Id = std::ptr::null_mut();
-                let pipe_decode = msg2_id_err(
-                    device,
-                    sel(c"newComputePipelineStateWithFunction:error:"),
-                    fn_dec,
-                    &mut err_dec,
-                );
+                let pipe_decode = msg2_id_err(device, s_pipe, fn_dec, &mut err_dec);
                 let mut err_pre: Id = std::ptr::null_mut();
-                let pipe_prefill = msg2_id_err(
-                    device,
-                    sel(c"newComputePipelineStateWithFunction:error:"),
-                    fn_pre,
-                    &mut err_pre,
-                );
+                let pipe_prefill = msg2_id_err(device, s_pipe, fn_pre, &mut err_pre);
+                let mut err_tq3: Id = std::ptr::null_mut();
+                let pipe_tq_polar3 = msg2_id_err(device, s_pipe, fn_tq3, &mut err_tq3);
+                let mut err_tq4: Id = std::ptr::null_mut();
+                let pipe_tq_polar4 = msg2_id_err(device, s_pipe, fn_tq4, &mut err_tq4);
                 objc_release(fn_dec);
                 objc_release(fn_pre);
+                objc_release(fn_tq3);
+                objc_release(fn_tq4);
                 objc_release(library);
 
-                if pipe_decode.is_null() || pipe_prefill.is_null() {
+                if pipe_decode.is_null()
+                    || pipe_prefill.is_null()
+                    || pipe_tq_polar3.is_null()
+                    || pipe_tq_polar4.is_null()
+                {
                     let msg = if pipe_decode.is_null() {
                         describe_ns_error(err_dec)
-                    } else {
+                    } else if pipe_prefill.is_null() {
                         describe_ns_error(err_pre)
+                    } else if pipe_tq_polar3.is_null() {
+                        describe_ns_error(err_tq3)
+                    } else {
+                        describe_ns_error(err_tq4)
                     };
-                    if !pipe_decode.is_null() {
-                        objc_release(pipe_decode);
-                    }
-                    if !pipe_prefill.is_null() {
-                        objc_release(pipe_prefill);
+                    for p in [pipe_decode, pipe_prefill, pipe_tq_polar3, pipe_tq_polar4] {
+                        if !p.is_null() {
+                            objc_release(p);
+                        }
                     }
                     objc_release(device);
                     return Err(format!("Metal compute pipeline creation failed: {msg}"));
                 }
 
+                let s_bytes = sel(c"newBufferWithBytes:length:options:");
+                let buf_lut_3bit = msg3_buf_bytes(
+                    device,
+                    s_bytes,
+                    LLOYD_MAX_3BIT.as_ptr().cast(),
+                    size_of_val(&LLOYD_MAX_3BIT),
+                    0,
+                );
+                let buf_lut_4bit = msg3_buf_bytes(
+                    device,
+                    s_bytes,
+                    LLOYD_MAX_4BIT.as_ptr().cast(),
+                    size_of_val(&LLOYD_MAX_4BIT),
+                    0,
+                );
                 let queue = msg0_id(device, sel(c"newCommandQueue"));
-                if queue.is_null() {
-                    objc_release(pipe_decode);
-                    objc_release(pipe_prefill);
-                    objc_release(device);
-                    return Err("Metal newCommandQueue failed".into());
+                if queue.is_null() || buf_lut_3bit.is_null() || buf_lut_4bit.is_null() {
+                    for obj in [
+                        queue,
+                        buf_lut_3bit,
+                        buf_lut_4bit,
+                        pipe_decode,
+                        pipe_prefill,
+                        pipe_tq_polar3,
+                        pipe_tq_polar4,
+                        device,
+                    ] {
+                        if !obj.is_null() {
+                            objc_release(obj);
+                        }
+                    }
+                    return Err("Metal command queue or LUT allocation failed".into());
                 }
 
-                (device, queue, pipe_decode, pipe_prefill, device_name)
+                (
+                    device,
+                    queue,
+                    pipe_decode,
+                    pipe_prefill,
+                    pipe_tq_polar3,
+                    pipe_tq_polar4,
+                    buf_lut_3bit,
+                    buf_lut_4bit,
+                    device_name,
+                )
             };
 
             let mut scorer = Self {
@@ -954,9 +1337,14 @@ mod metal_qbox {
                 queue,
                 pipe_decode,
                 pipe_prefill,
+                pipe_tq_polar3,
+                pipe_tq_polar4,
+                buf_lut_3bit,
+                buf_lut_4bit,
                 device_name,
                 parity_verified: false,
                 cache: None,
+                tq_cache: None,
             };
             scorer.verify_live_gpu_parity()?;
             scorer.parity_verified = true;
@@ -1233,6 +1621,248 @@ mod metal_qbox {
             }
         }
 
+        fn free_tq_cache(&mut self) {
+            if let Some(c) = self.tq_cache.take() {
+                // SAFETY: Releases retained `MTLBuffer` objects owned by `self`.
+                unsafe {
+                    for b in [
+                        c.buf_codes,
+                        c.buf_rms,
+                        c.buf_qjl_res_norm,
+                        c.buf_qjl_signs,
+                        c.buf_out_scores,
+                        c.buf_q_polar,
+                        c.buf_q_qjl,
+                    ] {
+                        if !b.is_null() {
+                            objc_release(b);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn fingerprint_tq_keys(keys: &PackedTurboQuantKeys) -> u64 {
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            let mix = |h: &mut u64, v: u64| {
+                *h ^= v;
+                *h = h.wrapping_mul(0x0100_0000_01b3);
+            };
+            mix(&mut h, keys.precision as u64);
+            mix(&mut h, keys.num_keys as u64);
+            mix(&mut h, keys.n_tiles as u64);
+            mix(&mut h, keys.code_stride as u64);
+            mix(&mut h, keys.codes.as_ptr() as u64);
+            if let Some(&first) = keys.rms.first() {
+                mix(&mut h, u64::from(first.to_bits()));
+            }
+            if let Some(&mid) = keys.rms.get(keys.rms.len() / 2) {
+                mix(&mut h, u64::from(mid.to_bits()));
+            }
+            if let Some(&last) = keys.rms.last() {
+                mix(&mut h, u64::from(last.to_bits()));
+            }
+            if let Some(&c0) = keys.codes.first() {
+                mix(&mut h, u64::from(c0));
+            }
+            if let Some(&c1) = keys.codes.last() {
+                mix(&mut h, u64::from(c1));
+            }
+            if let Some(&s0) = keys.qjl_signs.first() {
+                mix(&mut h, s0);
+            }
+            if let Some(&s1) = keys.qjl_signs.last() {
+                mix(&mut h, s1);
+            }
+            h
+        }
+
+        fn ensure_tq_keys_uploaded(&mut self, keys: &PackedTurboQuantKeys) -> Result<(), String> {
+            let fp = Self::fingerprint_tq_keys(keys);
+            if let Some(ref c) = self.tq_cache {
+                if c.fingerprint == fp
+                    && c.precision == keys.precision
+                    && c.num_keys == keys.num_keys
+                    && c.n_tiles == keys.n_tiles
+                    && c.code_stride == keys.code_stride
+                {
+                    return Ok(());
+                }
+            }
+            self.free_tq_cache();
+            let s_bytes = sel(c"newBufferWithBytes:length:options:");
+            let s_len = sel(c"newBufferWithLength:options:");
+            let q_bytes = (keys.n_tiles * 64 * 4).max(16);
+            // SAFETY: Valid non-empty slices and live MTLDevice.
+            unsafe {
+                let buf_codes =
+                    msg3_buf_bytes(self.device, s_bytes, keys.codes.as_ptr().cast(), keys.codes.len().max(16), 0);
+                let buf_rms = msg3_buf_bytes(
+                    self.device,
+                    s_bytes,
+                    keys.rms.as_ptr().cast(),
+                    size_of_val(keys.rms.as_slice()).max(16),
+                    0,
+                );
+                let buf_qjl_res_norm = msg3_buf_bytes(
+                    self.device,
+                    s_bytes,
+                    keys.qjl_res_norm.as_ptr().cast(),
+                    size_of_val(keys.qjl_res_norm.as_slice()).max(16),
+                    0,
+                );
+                let buf_qjl_signs = msg3_buf_bytes(
+                    self.device,
+                    s_bytes,
+                    keys.qjl_signs.as_ptr().cast(),
+                    size_of_val(keys.qjl_signs.as_slice()).max(16),
+                    0,
+                );
+                let buf_out_scores = msg2_buf_len(self.device, s_len, (keys.num_keys * 4).max(16), 0);
+                let buf_q_polar = msg2_buf_len(self.device, s_len, q_bytes, 0);
+                let buf_q_qjl = msg2_buf_len(self.device, s_len, q_bytes, 0);
+                if buf_codes.is_null()
+                    || buf_rms.is_null()
+                    || buf_qjl_res_norm.is_null()
+                    || buf_qjl_signs.is_null()
+                    || buf_out_scores.is_null()
+                    || buf_q_polar.is_null()
+                    || buf_q_qjl.is_null()
+                {
+                    for b in [
+                        buf_codes,
+                        buf_rms,
+                        buf_qjl_res_norm,
+                        buf_qjl_signs,
+                        buf_out_scores,
+                        buf_q_polar,
+                        buf_q_qjl,
+                    ] {
+                        if !b.is_null() {
+                            objc_release(b);
+                        }
+                    }
+                    return Err("Metal TurboQuant Unified Memory buffer allocation failed".into());
+                }
+                self.tq_cache = Some(CachedMetalTurboQuant {
+                    fingerprint: fp,
+                    precision: keys.precision,
+                    num_keys: keys.num_keys,
+                    n_tiles: keys.n_tiles,
+                    code_stride: keys.code_stride,
+                    buf_codes,
+                    buf_rms,
+                    buf_qjl_res_norm,
+                    buf_qjl_signs,
+                    buf_out_scores,
+                    buf_q_polar,
+                    buf_q_qjl,
+                });
+            }
+            Ok(())
+        }
+
+        pub fn score_turboquant(
+            &mut self,
+            pq: &TurboQuantPreparedQuery,
+            keys: &PackedTurboQuantKeys,
+        ) -> Result<Vec<f32>, String> {
+            if keys.num_keys == 0 || keys.n_tiles == 0 {
+                return Ok(Vec::new());
+            }
+            if pq.polar_tiles.len() < keys.n_tiles || pq.qjl_tiles.len() < keys.n_tiles {
+                return Err("Metal TurboQuant query tile count smaller than key tile count".into());
+            }
+            let _pool = AutoreleasePool::new();
+            self.ensure_tq_keys_uploaded(keys)?;
+            let Some(ref c) = self.tq_cache else {
+                return Err("Metal TurboQuant cache missing".into());
+            };
+            let params = TurboQuantMetalParams {
+                has_qjl: u32::from(keys.precision.has_qjl()),
+                n_tiles: keys.n_tiles as u32,
+                num_keys: keys.num_keys as u32,
+            };
+            let grid = MtlSize {
+                width: keys.num_keys.div_ceil(4),
+                height: 1,
+                depth: 1,
+            };
+            let tg = MtlSize {
+                width: 128,
+                height: 1,
+                depth: 1,
+            };
+            let pipe = if keys.precision.is_3bit() {
+                self.pipe_tq_polar3
+            } else {
+                self.pipe_tq_polar4
+            };
+            let buf_lut = if keys.precision.is_3bit() {
+                self.buf_lut_3bit
+            } else {
+                self.buf_lut_4bit
+            };
+
+            // SAFETY: Valid Metal command queue, pipeline, and shared Unified Memory buffers.
+            unsafe {
+                let qp_ptr = msg0_ptr(c.buf_q_polar, sel(c"contents")).cast::<f32>();
+                let qq_ptr = msg0_ptr(c.buf_q_qjl, sel(c"contents")).cast::<f32>();
+                if qp_ptr.is_null() || qq_ptr.is_null() {
+                    return Err("Metal TurboQuant query contents pointer null".into());
+                }
+                for t in 0..keys.n_tiles {
+                    std::ptr::copy_nonoverlapping(
+                        pq.polar_tiles[t].as_ptr(),
+                        qp_ptr.add(t * 64),
+                        64,
+                    );
+                    std::ptr::copy_nonoverlapping(
+                        pq.qjl_tiles[t].as_ptr(),
+                        qq_ptr.add(t * 64),
+                        64,
+                    );
+                }
+
+                let cmd = msg0_id(self.queue, sel(c"commandBuffer"));
+                if cmd.is_null() {
+                    return Err("Metal commandBuffer allocation failed".into());
+                }
+                let enc = msg0_id(cmd, sel(c"computeCommandEncoder"));
+                if enc.is_null() {
+                    return Err("Metal computeCommandEncoder creation failed".into());
+                }
+                msg1_void(enc, sel(c"setComputePipelineState:"), pipe);
+                let s_set_bytes = sel(c"setBytes:length:atIndex:");
+                let s_set_buf = sel(c"setBuffer:offset:atIndex:");
+                msg3_set_buf(enc, s_set_buf, c.buf_q_polar, 0, 0);
+                msg3_set_buf(enc, s_set_buf, c.buf_q_qjl, 0, 1);
+                msg3_set_buf(enc, s_set_buf, buf_lut, 0, 2);
+                msg3_set_buf(enc, s_set_buf, c.buf_codes, 0, 3);
+                msg3_set_buf(enc, s_set_buf, c.buf_rms, 0, 4);
+                msg3_set_buf(enc, s_set_buf, c.buf_qjl_res_norm, 0, 5);
+                msg3_set_buf(enc, s_set_buf, c.buf_qjl_signs, 0, 6);
+                msg3_set_buf(enc, s_set_buf, c.buf_out_scores, 0, 7);
+                msg3_set_bytes(
+                    enc,
+                    s_set_bytes,
+                    (&params as *const TurboQuantMetalParams).cast(),
+                    std::mem::size_of::<TurboQuantMetalParams>(),
+                    8,
+                );
+                msg2_dispatch(enc, sel(c"dispatchThreadgroups:threadsPerThreadgroup:"), grid, tg);
+                msg0_void(enc, sel(c"endEncoding"));
+                msg0_void(cmd, sel(c"commit"));
+                msg0_void(cmd, sel(c"waitUntilCompleted"));
+
+                let out_ptr = msg0_ptr(c.buf_out_scores, sel(c"contents")).cast::<f32>();
+                if out_ptr.is_null() {
+                    return Err("Metal TurboQuant output contents pointer null".into());
+                }
+                Ok(std::slice::from_raw_parts(out_ptr, keys.num_keys).to_vec())
+            }
+        }
+
         fn verify_live_gpu_parity(&mut self) -> Result<(), String> {
             let dim = 128usize;
             let n = 16usize;
@@ -1270,6 +1900,38 @@ mod metal_qbox {
                 }
             }
             self.free_cache();
+
+            // Mandatory live Metal GPU TurboQuant parity gate (Polar3 + Turbo4Qjl vs CPU reference)
+            let pq = TurboQuantPreparedQuery::from_query(&q);
+            let raw_keys: Vec<Vec<f32>> = (0..n)
+                .map(|k| {
+                    (0..dim)
+                        .map(|j| {
+                            let v = (((k * 11 + j * 5) as f32) * 0.09).cos() * 1.1;
+                            if j == 0 || j == 17 { v * 18.0 } else { v }
+                        })
+                        .collect()
+                })
+                .collect();
+            for prec in [TurboQuantPrecision::Polar3, TurboQuantPrecision::Turbo4Qjl] {
+                let tq_vecs: Vec<TurboQuantVector> = raw_keys
+                    .iter()
+                    .map(|k| TurboQuantVector::quantize(k, prec))
+                    .collect();
+                let packed = PackedTurboQuantKeys::from_vectors(&tq_vecs);
+                let cpu_sc = packed.score_cpu(&pq);
+                let gpu_sc = self.score_turboquant(&pq, &packed)?;
+                for i in 0..n {
+                    let diff = (cpu_sc[i] - gpu_sc[i]).abs();
+                    if !diff.is_finite() || diff > 1e-3 {
+                        return Err(format!(
+                            "Metal TurboQuant {prec:?} parity check failed at key {i}: cpu={} vs gpu={}",
+                            cpu_sc[i], gpu_sc[i]
+                        ));
+                    }
+                }
+            }
+            self.free_tq_cache();
             Ok(())
         }
     }
@@ -1277,19 +1939,22 @@ mod metal_qbox {
     impl Drop for MetalQBoxScorer {
         fn drop(&mut self) {
             self.free_cache();
-            // SAFETY: Releases retained Metal pipeline, queue, and device owned by `self`.
+            self.free_tq_cache();
+            // SAFETY: Releases retained Metal pipelines, LUT buffers, queue, and device owned by `self`.
             unsafe {
-                if !self.pipe_decode.is_null() {
-                    objc_release(self.pipe_decode);
-                }
-                if !self.pipe_prefill.is_null() {
-                    objc_release(self.pipe_prefill);
-                }
-                if !self.queue.is_null() {
-                    objc_release(self.queue);
-                }
-                if !self.device.is_null() {
-                    objc_release(self.device);
+                for obj in [
+                    self.buf_lut_3bit,
+                    self.buf_lut_4bit,
+                    self.pipe_tq_polar3,
+                    self.pipe_tq_polar4,
+                    self.pipe_decode,
+                    self.pipe_prefill,
+                    self.queue,
+                    self.device,
+                ] {
+                    if !obj.is_null() {
+                        objc_release(obj);
+                    }
                 }
             }
         }
@@ -1481,5 +2146,38 @@ impl HorizonQBoxAccelerator {
             head_dim,
             b_scale.len(),
         )
+    }
+
+    /// Score packed TurboQuant keys using verified CUDA PTX (`sm_75+`) or Apple Metal 3.x GPU
+    /// kernels when `keys.num_keys >= 256`, falling back transparently to Rayon SIMD CPU otherwise.
+    pub fn score_turboquant(
+        &mut self,
+        pq: &TurboQuantPreparedQuery,
+        keys: &PackedTurboQuantKeys,
+    ) -> (Vec<f32>, &'static str) {
+        #[cfg(all(
+            target_arch = "x86_64",
+            any(target_os = "windows", target_os = "linux")
+        ))]
+        {
+            if keys.num_keys >= 256 {
+                if let Some(ref mut cuda) = self.cuda {
+                    if let Ok(scores) = cuda.score_turboquant(pq, keys) {
+                        return (scores, "cuda_ptx_sm75");
+                    }
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if keys.num_keys >= 256 {
+                if let Some(ref mut metal) = self.metal {
+                    if let Ok(scores) = metal.score_turboquant(pq, keys) {
+                        return (scores, "metal_msl_gpu");
+                    }
+                }
+            }
+        }
+        (keys.score_cpu(pq), "rust_rayon_simd")
     }
 }

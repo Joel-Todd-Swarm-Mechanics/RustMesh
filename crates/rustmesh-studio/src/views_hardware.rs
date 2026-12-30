@@ -9,7 +9,7 @@ use crate::api::{ClusterLiveSnapshot, StudioAction};
 use crate::smart_fit::compute_peer_staleness;
 use crate::theme::{
     badge, glass_card, humanize_route_mode, measured_rate, performance_reading,
-    primary_button, responsive_cols, section_title, BG_CANVAS, BG_INSET,
+    primary_button, responsive_cols, section_title, ACCENT_CYAN, BG_CANVAS, BG_INSET,
     BG_SURFACE, BORDER_SUBTLE, BRAND_AMBER, BRAND_COPPER, STATE_ERR, STATE_OK, STATE_WARN,
     TEXT_DIM, TEXT_MUTED, TEXT_PRIMARY,
 };
@@ -295,6 +295,164 @@ impl RustMeshStudioApp {
                     .color(STATE_WARN)
                     .size(11.0),
                 );
+            }
+        });
+
+        ui.add_space(10.0);
+        glass_card(ui, |ui| {
+            section_title(
+                ui,
+                "Discovered inference engines",
+                "Live backends detected on the Hub host and measured active worker throughput",
+            );
+            if !snap.online {
+                ui.label(
+                    RichText::new("Connect to the hub to inspect detected inference engines.")
+                        .color(TEXT_MUTED)
+                        .size(11.5),
+                );
+                return;
+            }
+            let avail = snap
+                .compute_state
+                .get("available_engines")
+                .unwrap_or(&Value::Null);
+            let engine_rows: [(&str, &str, &str, &str); 7] = [
+                (
+                    "llama_server",
+                    "llama.cpp",
+                    "MIT",
+                    "QUIC RPC multi-PC splits, FlashAttention, unified KV, DFlash2/MTP",
+                ),
+                (
+                    "tundra",
+                    "Tundra (Ampere sm_86/sm_80)",
+                    "MIT",
+                    "Zero-spill CUDA 12.8 Ampere kernels, --kv-type q4/q8/fp8, 3-tier offload",
+                ),
+                (
+                    "mistral_rs",
+                    "mistral.rs",
+                    "MIT",
+                    "Pure-Rust Candle/CUDA/Metal continuous batching & PagedAttention ISQ",
+                ),
+                (
+                    "freetoken",
+                    "FreeToken (q* MoE)",
+                    "Apache-2.0",
+                    "Bandwidth-adaptive GPU + host RAM MoE expert co-execution",
+                ),
+                (
+                    "strata",
+                    "Strata",
+                    "MIT",
+                    "4-tier dynamic MoE experts, DMTP-5 & elastic 128K-1M context",
+                ),
+                (
+                    "mlx_jaccl",
+                    "Apple MLX / JACCL",
+                    "MIT",
+                    "Apple Silicon unified Metal & Thunderbolt 5 RDMA tensor parallelism",
+                ),
+                (
+                    "rustmesh_native",
+                    "RustMesh Native",
+                    "Apache-2.0",
+                    "Zero-dependency built-in pure-Rust GGUF runtime",
+                ),
+            ];
+            egui::Grid::new("studio_discovered_engines_grid")
+                .num_columns(4)
+                .spacing([14.0, 6.0])
+                .show(ui, |ui| {
+                    for (key, label, license, caps) in engine_rows {
+                        let entry = avail.get(key).unwrap_or(&Value::Null);
+                        let is_avail = entry
+                            .get("available")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let built_in = entry
+                            .get("built_in")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let wsl_only = is_avail
+                            && entry.get("native_binary").and_then(Value::as_bool) == Some(false)
+                            && entry.get("wsl2_cuda_bridge_ready").and_then(Value::as_bool)
+                                == Some(true);
+                        let ver = entry
+                            .get("installed_version")
+                            .and_then(Value::as_str)
+                            .or_else(|| {
+                                entry
+                                    .get("build_number")
+                                    .and_then(Value::as_u64)
+                                    .map(|_| "")
+                            });
+                        ui.label(RichText::new(label).strong().color(TEXT_PRIMARY).size(11.5));
+                        if built_in {
+                            badge(ui, "Built-in", ACCENT_CYAN);
+                        } else if wsl_only {
+                            badge(ui, "WSL2 CUDA ready", ACCENT_CYAN);
+                        } else if is_avail {
+                            let tag = if let Some(b) = entry.get("build_number").and_then(Value::as_u64) {
+                                format!("Detected · b{b}")
+                            } else if let Some(v) = ver.filter(|s| !s.is_empty()) {
+                                format!("Detected · {v}")
+                            } else {
+                                "Detected".to_string()
+                            };
+                            badge(ui, &tag, STATE_OK);
+                        } else {
+                            badge(ui, "Not installed", TEXT_DIM);
+                        }
+                        badge(ui, license, TEXT_MUTED);
+                        ui.label(RichText::new(caps).color(TEXT_MUTED).size(11.0));
+                        ui.end_row();
+                    }
+                });
+
+            if let Some(workers) = snap.compute_state.get("workers").and_then(Value::as_array) {
+                if !workers.is_empty() {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("Live running workers (measured telemetry)")
+                            .strong()
+                            .color(TEXT_PRIMARY)
+                            .size(11.5),
+                    );
+                    ui.add_space(4.0);
+                    for w in workers {
+                        let wid = w.get("worker_id").and_then(Value::as_str).unwrap_or("worker");
+                        let eng = w.get("engine").and_then(Value::as_str).unwrap_or("unknown");
+                        let ready = w.get("ready").and_then(Value::as_bool).unwrap_or(false);
+                        let tps = w
+                            .pointer("/live_metrics/decode_tok_s")
+                            .and_then(Value::as_f64)
+                            .filter(|v| *v > 0.0);
+                        ui.horizontal_wrapped(|ui| {
+                            badge(ui, eng, ACCENT_CYAN);
+                            ui.label(RichText::new(wid).monospace().size(11.0));
+                            badge(
+                                ui,
+                                if ready { "Ready" } else { "Starting" },
+                                if ready { STATE_OK } else { STATE_WARN },
+                            );
+                            if let Some(rate) = tps {
+                                badge(ui, &format!("{rate:.1} tok/s"), STATE_OK);
+                            }
+                        });
+                    }
+                }
+            }
+            ui.add_space(8.0);
+            if ui
+                .button("Open Model Loader")
+                .on_hover_text("Jump to Models & hardware > Run a model to launch or switch engines.")
+                .clicked()
+            {
+                self.open_page(crate::NavTab::HardwareAndBench, crate::Page::Load);
             }
         });
     }
