@@ -11,6 +11,7 @@ One pure-Rust binary (zero Python, zero Node): OpenAI-compatible gateway (`127.0
 [![License](https://img.shields.io/badge/license-Apache--2.0-22c55e?style=flat-square)](LICENSE)
 [![Benchmarks](https://img.shields.io/badge/verified-Win%20%7C%20Linux%20%7C%20macOS-8b5cf6?style=flat-square)](docs/BENCHMARKS.md)
 [![M8ven Score](https://m8ven.ai/badge/mcp/joel-todd-swarm-mechanics-rustmesh-e6ssyp?v=cc8a034c0b939c2309fa7ae241b17dbd)](https://m8ven.ai/mcp/joel-todd-swarm-mechanics-rustmesh-e6ssyp?s=readme)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/joel-todd/RustMesh/badge)](https://scorecard.dev/viewer/?uri=github.com/joel-todd/RustMesh)
 
 [Install (1 Command)](#install-in-60-seconds) · [Why RustMesh](#why-rustmesh) · [Live Numbers & 1 GbE Reality](#live-benchmarks--1-gbe-reality) · [MCP & OpenAI API](#openai-api--mcp-server) · [Help Wanted](#what-we-couldnt-test-yet--help-wanted) · [Docs](#documentation)
 

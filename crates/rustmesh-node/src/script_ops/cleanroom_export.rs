@@ -21,6 +21,7 @@ const PUBLIC_ROOT_FILES: &[&str] = &[
     "Cargo.lock",
     "README.md",
     "server.json",
+    "glama.json",
     "Dockerfile",
     "AUTHORS.md",
     "CITATION.cff",
@@ -167,20 +168,22 @@ Thumbs.db
 const PUBLIC_CI_YAML: &str = r#"name: RustMesh CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   rust-check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Verify DCO sign-off and exclude Claude or MITNC provenance
         if: github.event_name == 'pull_request'
         shell: bash
@@ -201,9 +204,8 @@ jobs:
             fi
           done
       - name: Install Linux GUI dev libraries
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -213,6 +215,102 @@ jobs:
           cargo run -p rustmesh_node -- repo-audit .
           cargo run -p rustmesh_node -- doctor --json
           cargo run -p rustmesh_node -- tune --json
+"#;
+
+const PUBLIC_DEPENDABOT_YAML: &str = r#"version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+"#;
+
+const PUBLIC_SCORECARD_YAML: &str = r#"name: OpenSSF Scorecard
+
+on:
+  branch_protection_rule:
+  schedule:
+    - cron: "30 2 * * 1"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Run analysis
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: SARIF file
+          path: results.sarif
+          retention-days: 5
+      - name: Upload to code-scanning
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: results.sarif
+"#;
+
+const PUBLIC_CODEQL_YAML: &str = r#"name: CodeQL SAST
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "15 3 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze Rust workspace
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Linux GUI dev libraries
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: rust
+          build-mode: manual
+      - name: Build Rust workspace for analysis
+        run: cargo build --workspace
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
 "#;
 
 const PUBLIC_RELEASE_YAML_TEMPLATE: &str = r#"name: RustMesh Release Artifacts
@@ -225,13 +323,13 @@ on:
         required: true
         default: "v__VERSION__"
       platforms:
-        description: "Target platforms (all, linux-windows, macos-only)"
+        description: "Target platforms (linux-windows, all, macos-only)"
         required: false
-        default: "all"
+        default: "linux-windows"
         type: choice
         options:
-          - all
           - linux-windows
+          - all
           - macos-only
       macos_runner:
         description: "GitHub macOS runner label (arm64 native or intel universal-SDK arm64 cross-compile)"
@@ -246,10 +344,7 @@ on:
           - macos-15
 
 permissions:
-  contents: write
-  packages: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
   prepare:
@@ -270,21 +365,27 @@ jobs:
               echo 'matrix={"include":[{"os":"ubuntu-latest","target":"linux-x86_64","ext":"","archive_ext":"tar.gz"},{"os":"ubuntu-24.04-arm","target":"linux-aarch64","ext":"","archive_ext":"tar.gz"},{"os":"windows-latest","target":"windows-x86_64","ext":".exe","archive_ext":"zip"}]}' >> "$GITHUB_OUTPUT"
               ;;
             *)
-              echo "matrix={\"include\":[{\"os\":\"ubuntu-latest\",\"target\":\"linux-x86_64\",\"ext\":\"\",\"archive_ext\":\"tar.gz\"},{\"os\":\"ubuntu-24.04-arm\",\"target\":\"linux-aarch64\",\"ext\":\"\",\"archive_ext\":\"tar.gz\"},{\"os\":\"windows-latest\",\"target\":\"windows-x86_64\",\"ext\":\".exe\",\"archive_ext\":\"zip\"},{\"os\":\"${MAC_OS}\",\"target\":\"macos-aarch64\",\"ext\":\"\",\"archive_ext\":\"tar.gz\"}]}" >> "$GITHUB_OUTPUT"
+              echo "matrix={\"include\":[{\"os\":\"ubuntu-latest","target":"linux-x86_64","ext":"","archive_ext":"tar.gz"},{"os":"ubuntu-24.04-arm","target":"linux-aarch64","ext":"","archive_ext":"tar.gz"},{"os":"windows-latest","target":"windows-x86_64","ext":".exe","archive_ext":"zip"},{"os":"${MAC_OS}","target":"macos-aarch64","ext":"","archive_ext":"tar.gz"}]}" >> "$GITHUB_OUTPUT"
               ;;
           esac
   build:
     needs: prepare
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Install Linux GUI dev libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Build release binaries
         shell: bash
         run: |
@@ -406,7 +507,8 @@ jobs:
           curl -fsS http://127.0.0.1:19435/v1/rustmesh/mesh/multipath | grep -q '"ok":true'
           curl -fsS http://127.0.0.1:19435/v1/rustmesh/kv-sessions | grep -q '"ok":true'
           curl -fsS http://127.0.0.1:19435/v1/rustmesh/speculative/candidates | grep -q '"ok":true'
-          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"1.0"}}}\n' \
+          SMOKE_ID="ci-smoke"
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"%s","version":"1.0"}}}\n' "$SMOKE_ID" \
             | "$RUN_DIR/rustmesh-node${{ matrix.ext }}" mcp-server --url http://127.0.0.1:19999 | grep -q '"rustmesh-mcp"'
           "$RUN_DIR/rustmesh-node${{ matrix.ext }}" bench --concurrency 50 --daemon 127.0.0.1:19435 --control-plane
           if [ -f "$RUN_DIR/rustmesh-tray${{ matrix.ext }}" ]; then
@@ -415,7 +517,7 @@ jobs:
           kill "$DAEMON_PID" 2>/dev/null || true
           wait "$DAEMON_PID" 2>/dev/null || true
           DAEMON_PID=""
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rustmesh-${{ matrix.target }}
           path: |
@@ -424,16 +526,18 @@ jobs:
             dist/*.sha256
             dist/*.cdx.json
       - name: Attest immutable Sigstore Rekor build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: "dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}"
   publish-release:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download all platform release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-assets
           merge-multiple: true
@@ -482,10 +586,15 @@ jobs:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' && inputs.platforms != 'macos-only' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Download Linux release artifacts for multi-arch MCP OCI image
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: oci-assets
           merge-multiple: true
@@ -498,17 +607,18 @@ jobs:
           tar -xzf "oci-assets/rustmesh-${{ inputs.tag }}-linux-aarch64.tar.gz" --strip-components=1 -C prebuilt/arm64 "rustmesh-${{ inputs.tag }}-linux-aarch64/rustmesh-node"
           chmod +x prebuilt/amd64/rustmesh-node prebuilt/arm64/rustmesh-node
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Smoke-test local OCI MCP stdio initialize and tools/list
         shell: bash
         run: |
           set -euo pipefail
           docker buildx build --target runtime-prebuilt --platform linux/amd64 --load -t rustmesh-mcp-smoke:local .
-          OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"oci-smoke","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' | docker run --rm -i rustmesh-mcp-smoke:local mcp-server)"
+          SMOKE_ID="oci-smoke"
+          OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"%s","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' "$SMOKE_ID" | docker run --rm -i rustmesh-mcp-smoke:local mcp-server)"
           printf '%s\n' "$OUT" | grep -q '"rustmesh-mcp"'
           printf '%s\n' "$OUT" | grep -q '"cluster_status"'
       - name: Log in to GitHub Container Registry (GHCR)
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -528,8 +638,13 @@ jobs:
     if: ${{ !cancelled() && needs.publish-oci.result == 'success' && inputs.platforms != 'macos-only' }}
     continue-on-error: true
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Publish server.json to Official MCP Registry via GitHub OIDC
         shell: bash
         run: |
@@ -716,10 +831,16 @@ pub fn export_public_cleanroom(opts: &CleanroomExportOptions) -> Result<Value, S
     let wf_dir = dest_abs.join(".github").join("workflows");
     std::fs::create_dir_all(&wf_dir)
         .map_err(|e| format!("Failed creating workflows dir: {e}"))?;
+    std::fs::write(dest_abs.join(".github").join("dependabot.yml"), PUBLIC_DEPENDABOT_YAML)
+        .map_err(|e| format!("Failed writing dependabot.yml: {e}"))?;
     std::fs::write(wf_dir.join("ci.yml"), PUBLIC_CI_YAML)
         .map_err(|e| format!("Failed writing ci.yml: {e}"))?;
     std::fs::write(wf_dir.join("release.yml"), rendered_public_release_yaml())
         .map_err(|e| format!("Failed writing release.yml: {e}"))?;
+    std::fs::write(wf_dir.join("scorecard.yml"), PUBLIC_SCORECARD_YAML)
+        .map_err(|e| format!("Failed writing scorecard.yml: {e}"))?;
+    std::fs::write(wf_dir.join("codeql.yml"), PUBLIC_CODEQL_YAML)
+        .map_err(|e| format!("Failed writing codeql.yml: {e}"))?;
 
     // Emit deterministic pure-Rust CycloneDX 1.5 SBOM (`sbom.cdx.json`) into the clean-room root.
     if let Ok(lock_txt) = std::fs::read_to_string(dest_abs.join("Cargo.lock")) {
@@ -1092,8 +1213,16 @@ mod tests {
         assert!(!PUBLIC_CI_YAML.contains("fetch-depth: 50"));
         assert!(PUBLIC_CI_YAML.contains("cargo run -p rustmesh_node -- repo-audit ."));
         assert!(!PUBLIC_CI_YAML.contains("cargo run -p rustmesh-node"));
+        assert!(PUBLIC_CI_YAML.contains("permissions:\n  contents: read"));
+        assert!(PUBLIC_DEPENDABOT_YAML.contains("package-ecosystem: \"cargo\""));
+        assert!(PUBLIC_SCORECARD_YAML.contains("ossf/scorecard-action@"));
+        assert!(PUBLIC_SCORECARD_YAML.contains("publish_results: true"));
+        assert!(PUBLIC_CODEQL_YAML.contains("languages: rust"));
 
         let rel = rendered_public_release_yaml();
+        assert!(rel.contains("SMOKE_ID=\"oci-smoke\""));
+        assert!(rel.contains("SMOKE_ID=\"ci-smoke\""));
+        assert!(rel.contains("permissions:\n  contents: read"));
         assert!(rel.contains("on:\n  workflow_dispatch:\n    inputs:\n      tag:\n"));
         assert!(rel.contains(&format!("default: \"v{}\"", env!("CARGO_PKG_VERSION"))));
         assert!(!rel.contains("__VERSION__"));

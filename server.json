@@ -9,7 +9,6 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/joel-todd/RustMesh",
-  "license": "Apache-2.0",
   "packages": [
     {
       "registryType": "oci",
@@ -17,43 +16,27 @@
       "transport": {
         "type": "stdio"
       },
-      "runtimeArguments": [
+      "packageArguments": [
         {
           "type": "positional",
           "value": "mcp-server"
         }
+      ],
+      "environmentVariables": [
+        {
+          "name": "RUSTMESH_ENDPOINT",
+          "description": "Optional loopback RustMesh Hub URL (defaults to http://127.0.0.1:11435; not required for MCP handshake or tool discovery).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "RUSTMESH_API_KEY",
+          "description": "Optional bearer token when RBAC is enabled on the RustMesh Hub.",
+          "isRequired": false,
+          "isSecret": true
+        }
       ]
     }
   ],
-  "remotes": [],
-  "tools": [
-    {
-      "name": "cluster_status",
-      "description": "Return live RustMesh cluster GPU memory, enrolled QUIC peers, active workloads, and thermal headroom."
-    },
-    {
-      "name": "list_models",
-      "description": "List discovered local GGUF models and currently warm serving aliases across the Hub and QUIC peers."
-    },
-    {
-      "name": "plan_split",
-      "description": "Compute a traffic-aware cooperative LAN/WAN split plan for a GGUF model path without loading weights."
-    },
-    {
-      "name": "spawn_worker",
-      "description": "Launch a supervised loopback inference worker on the Hub or cooperatively across enrolled QUIC peers."
-    },
-    {
-      "name": "acquire_gpu_lease",
-      "description": "Politely reserve Hub GPU VRAM for an external training, rendering, or batch job so RustMesh yields safely."
-    },
-    {
-      "name": "release_gpu_lease",
-      "description": "Release a previously acquired GPU VRAM lease immediately."
-    },
-    {
-      "name": "export_telemetry",
-      "description": "Export a local zero-PII scrubbed anonymous telemetry snapshot for debugging or community reporting."
-    }
-  ]
+  "remotes": []
 }
