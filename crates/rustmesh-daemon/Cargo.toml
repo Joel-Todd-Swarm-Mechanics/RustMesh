@@ -32,4 +32,4 @@ uuid = { version = "1.16.0", features = ["serde", "v4"] }
 libc = "0.2"
 
 [dev-dependencies]
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
