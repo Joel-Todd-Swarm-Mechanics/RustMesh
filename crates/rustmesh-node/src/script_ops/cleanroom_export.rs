@@ -427,7 +427,7 @@ jobs:
           subject-path: "dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}"
   publish-release:
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform release artifacts
@@ -478,7 +478,7 @@ jobs:
           gh release upload "${{ inputs.tag }}" "${UPLOAD_FILES[@]}" --clobber
   publish-oci:
     needs: build
-    if: ${{ !cancelled() && inputs.platforms != 'macos-only' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && inputs.platforms != 'macos-only' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1091,7 +1091,7 @@ mod tests {
         assert!(rel.contains("windows-x86_64.zip"));
         assert!(rel.contains("Compress-Archive -Path *"));
         assert!(rel.contains("RUSTMESH_REPO_URL: \"https://github.com/${{ github.repository }}\""));
-        assert!(rel.contains("publish-release:\n    needs: build\n    if: ${{ !cancelled() }}\n    runs-on: ubuntu-latest"));
+        assert!(rel.contains("publish-release:\n    needs: build\n    if: ${{ !cancelled() && needs.build.result == 'success' }}\n    runs-on: ubuntu-latest"));
         assert!(rel.contains("merge-multiple: true"));
         assert!(rel.contains("sha256sum \"${ARCHIVES[@]}\" > NEW_SHA256SUMS.txt"));
         assert!(rel.contains("gh release view"));
