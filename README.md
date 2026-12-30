@@ -19,9 +19,9 @@ One pure-Rust binary (zero Python, zero Node): OpenAI-compatible gateway (`127.0
 
 <div align="center">
 
-![RustMesh Studio live 3-GPU cluster burst over Mutual-Ed25519 QUIC](docs/assets/rustmesh-live-demo.gif)
+![RustMesh Studio v2.7.0 live 3-GPU cluster split over Mutual-Ed25519 QUIC](docs/assets/rustmesh-live-demo.gif)
 
-<sub>Live capture: 3 consumer GPUs (RTX 4090 + RTX 3090 + RTX 3070M across separate Windows machines) streaming concurrently over Mutual-Ed25519 QUIC at up to <strong>595 tok/s combined decode</strong>.</sub>
+<sub>Live <code>v2.7.0</code> hardware capture: 29.8 GB <code>Qwen4-35B-A3B</code> split live across RTX 4090 + RTX 3090 over Mutual-Ed25519 QUIC alongside a concurrent RTX 3070M Wi-Fi 6 peer and live Fleet Health Radar.</sub>
 
 </div>
 
