@@ -17,7 +17,7 @@ rustmesh_core = { path = "../rustmesh-core" }
 base64 = "0.22"
 blake3 = "1.8"
 chrono = { version = "0.4.40", features = ["serde"] }
-ed25519-dalek = { version = "2.2", features = ["rand_core"] }
+ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 hex = "0.4"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rand = "0.8"
