@@ -14,7 +14,7 @@ fast-vaes-tls = ["quinn/rustls-aws-lc-rs", "rustls/aws-lc-rs"]
 
 [dependencies]
 rustmesh_core = { path = "../rustmesh-core" }
-base64 = "0.22"
+base64 = "0.23"
 blake3 = "1.8"
 chrono = { version = "0.4.40", features = ["serde"] }
 ed25519-dalek = { version = "2.2", features = ["rand_core"] }

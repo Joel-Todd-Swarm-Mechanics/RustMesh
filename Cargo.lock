@@ -2998,7 +2998,7 @@ dependencies = [
 name = "rustmesh_net"
 version = "2.7.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "blake3",
  "chrono",
  "ed25519-dalek",
