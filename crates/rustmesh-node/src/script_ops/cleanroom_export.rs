@@ -55,6 +55,7 @@ const USB_KIT_PUBLIC_ALLOWLIST: &[&str] = &[
 const PUBLIC_ALLOWLIST_FILES: &[&str] = &[
     "docs/STUDIO_GUI_USER_MANUAL.md",
     "docs/BENCHMARKS.md",
+    "docs/RELEASE_CRITERIA.md",
     "docs/QUICKSTART.md",
     "docs/MODEL_AND_FIXER_SETUP.md",
     "docs/HARDWARE_TUNING_GUIDE.md",

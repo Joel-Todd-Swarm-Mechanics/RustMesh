@@ -205,7 +205,7 @@ rustmesh-node telemetry-analyze --hours 24
 
 ## Documentation
 
-- [Benchmarks & Soak Ledger](docs/BENCHMARKS.md) · [Proven Compatibility Matrix](docs/PROVEN_COMPATIBILITY_MATRIX.md) · [Quickstart & USB Kit](docs/QUICKSTART.md)
+- [Benchmarks & Soak Ledger](docs/BENCHMARKS.md) · [Release Criteria & Testing Standard](docs/RELEASE_CRITERIA.md) · [Proven Compatibility Matrix](docs/PROVEN_COMPATIBILITY_MATRIX.md) · [Quickstart & USB Kit](docs/QUICKSTART.md)
 - [Studio GUI Manual](docs/STUDIO_GUI_USER_MANUAL.md) · [Architecture](docs/ARCHITECTURE.md) · [Hardware Tuning Guide](docs/HARDWARE_TUNING_GUIDE.md) · [Model & Diagnostics Setup](docs/MODEL_AND_FIXER_SETUP.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Governance](GOVERNANCE.md) · [DCO](DCO.md) · [Third-Party Notices](NOTICE)
 
