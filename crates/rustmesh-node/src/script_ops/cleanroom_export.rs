@@ -54,6 +54,7 @@ const USB_KIT_PUBLIC_ALLOWLIST: &[&str] = &[
 
 const PUBLIC_ALLOWLIST_FILES: &[&str] = &[
     "docs/STUDIO_GUI_USER_MANUAL.md",
+    "docs/BENCHMARKS.md",
     "docs/QUICKSTART.md",
     "docs/MODEL_AND_FIXER_SETUP.md",
     "docs/HARDWARE_TUNING_GUIDE.md",
@@ -62,7 +63,7 @@ const PUBLIC_ALLOWLIST_FILES: &[&str] = &[
     "docs/GOOD_FIRST_ISSUES.md",
     "docs/RUSTMESH_UNIVERSAL_CLIENT_STANDARD.md",
     "packaging/homebrew/rustmesh.rb",
-    "packaging/winget/SwarmMechanics.RustMesh.yaml",
+    "packaging/winget/Joel-Todd.RustMesh.yaml",
     "packaging/linux/DEBIAN/control",
     "packaging/linux/rustmesh-studio.desktop",
     "packaging/linux/README.md",
@@ -521,6 +522,21 @@ jobs:
           IMAGE="ghcr.io/${OWNER_LOWER}/rustmesh"
           docker buildx build --target runtime-prebuilt --platform linux/amd64,linux/arm64 --push \
             -t "${IMAGE}:${VER}" -t "${IMAGE}:latest" .
+  publish-mcp-registry:
+    needs: publish-oci
+    if: ${{ !cancelled() && needs.publish-oci.result == 'success' && inputs.platforms != 'macos-only' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish server.json to Official MCP Registry via GitHub OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz \
+            | tar -xz -C /usr/local/bin mcp-publisher
+          mcp-publisher login github-oidc
+          mcp-publisher publish server.json
 "#;
 
 fn rendered_public_release_yaml() -> String {
@@ -904,6 +920,7 @@ fn rewrite_exported_repo_urls(dest_abs: &Path, raw_url: &str) {
         if let Ok(txt) = std::fs::read_to_string(&fp) {
             let replaced = txt
                 .replace("https://github.com/rustmesh/rustmesh", clean)
+                .replace("https://github.com/joel-todd/RustMesh", clean)
                 .replace("https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh", clean)
                 .replace("https://github.com/JT5555/RustMesh", clean);
             if replaced != txt {
@@ -1119,7 +1136,7 @@ mod tests {
         let cmd = tmp.join("SETUP-MACOS-ONE-CLICK.command");
 
         std::fs::write(&svc, "Documentation=https://github.com/rustmesh/rustmesh\n").unwrap();
-        std::fs::write(&rb, "homepage \"https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh\"\n").unwrap();
+        std::fs::write(&rb, "homepage \"https://github.com/joel-todd/RustMesh\"\n").unwrap();
         std::fs::write(&cff, "repository-code: https://github.com/rustmesh/rustmesh\n").unwrap();
         std::fs::write(&cmd, "REPO=https://github.com/rustmesh/rustmesh\n").unwrap();
 

@@ -1,14 +1,14 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
-PackageIdentifier: SwarmMechanics.RustMesh
+PackageIdentifier: Joel-Todd.RustMesh
 PackageVersion: 2.7.0
 PackageLocale: en-US
-Publisher: Swarm Mechanics
-PublisherUrl: https://github.com/Joel-Todd-Swarm-Mechanics
-PublisherSupportUrl: https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/issues
+Publisher: Joel Todd
+PublisherUrl: https://github.com/joel-todd
+PublisherSupportUrl: https://github.com/joel-todd/RustMesh/issues
 PackageName: RustMesh
-PackageUrl: https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh
+PackageUrl: https://github.com/joel-todd/RustMesh
 License: Apache-2.0
-LicenseUrl: https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/blob/main/LICENSE
+LicenseUrl: https://github.com/joel-todd/RustMesh/blob/main/LICENSE
 ShortDescription: Pure-Rust distributed local GPU & memory pooling over Mutual-Ed25519 QUIC TLS 1.3.
 Description: >-
   RustMesh pools heterogeneous GPUs and system memory across Windows, Linux, and macOS
@@ -37,7 +37,7 @@ NestedInstallerFiles:
     PortableCommandAlias: rustmesh-tray
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/download/v2.7.0/rustmesh-v2.7.0-windows-x86_64.zip
+    InstallerUrl: https://github.com/joel-todd/RustMesh/releases/download/v2.7.0/rustmesh-v2.7.0-windows-x86_64.zip
     InstallerSha256: REPLACE_WITH_RELEASE_SHA256_ON_PUBLISH
 ManifestType: singleton
 ManifestVersion: 1.6.0

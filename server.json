@@ -1,19 +1,19 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.joel-todd-swarm-mechanics/rustmesh",
+  "name": "io.github.joel-todd/rustmesh",
   "title": "RustMesh Distributed Local GPU Cluster",
   "description": "Pure-Rust MCP server for distributed local LLM inference, multi-GPU pooling over Mutual-Ed25519 QUIC TLS 1.3, HorizonKV O(1)-VRAM sessions, and cooperative model splitting.",
   "version": "2.7.0",
   "repository": {
-    "url": "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh",
+    "url": "https://github.com/joel-todd/RustMesh",
     "source": "github"
   },
-  "websiteUrl": "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh",
+  "websiteUrl": "https://github.com/joel-todd/RustMesh",
   "license": "Apache-2.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/joel-todd-swarm-mechanics/rustmesh:2.7.0",
+      "identifier": "ghcr.io/joel-todd/rustmesh:2.7.0",
       "transport": {
         "type": "stdio"
       },

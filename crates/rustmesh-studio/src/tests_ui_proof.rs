@@ -753,7 +753,7 @@ fn app_update_info_json_parsing_and_release_url_safety() -> Result<(), Box<dyn s
         "latest_version": "2.4.0",
         "latest_tag": "v2.4.0",
         "update_available": true,
-        "release_url": "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/tag/v2.4.0",
+        "release_url": "https://github.com/joel-todd/RustMesh/releases/tag/v2.4.0",
         "asset_name": "rustmesh-v2.4.0-windows-x86_64.zip",
         "message": "RustMesh v2.4.0 is available.",
         "checked_at_utc": "2026-12-22T21:15:00Z"
@@ -766,7 +766,7 @@ fn app_update_info_json_parsing_and_release_url_safety() -> Result<(), Box<dyn s
     assert!(info.update_available);
     assert_eq!(
         info.release_url,
-        "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/tag/v2.4.0"
+        "https://github.com/joel-todd/RustMesh/releases/tag/v2.4.0"
     );
     assert_eq!(info.asset_name, "rustmesh-v2.4.0-windows-x86_64.zip");
     assert_eq!(info.message, "RustMesh v2.4.0 is available.");
@@ -797,17 +797,17 @@ fn app_update_info_json_parsing_and_release_url_safety() -> Result<(), Box<dyn s
     assert!(AppUpdateInfo::from_json(&serde_json::Value::Null).is_none());
 
     assert!(is_safe_github_release_url(
-        "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/tag/v2.4.0"
+        "https://github.com/joel-todd/RustMesh/releases/tag/v2.4.0"
     ));
     assert!(!is_safe_github_release_url("https://github.com/"));
     assert!(!is_safe_github_release_url(
-        "http://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/tag/v2.4.0"
+        "http://github.com/joel-todd/RustMesh/releases/tag/v2.4.0"
     ));
     assert!(!is_safe_github_release_url(
-        "https://evil.example/Joel-Todd-Swarm-Mechanics/RustMesh"
+        "https://evil.example/joel-todd/RustMesh"
     ));
     assert!(!is_safe_github_release_url(
-        "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh&calc.exe"
+        "https://github.com/joel-todd/RustMesh&calc.exe"
     ));
     assert!(!is_safe_github_release_url("javascript:alert(1)"));
     Ok(())
@@ -829,7 +829,7 @@ fn app_updates_actions_fetch_update_and_stage_with_banners(
             let n = s.read(&mut buf).unwrap_or(0);
             let req_head = String::from_utf8_lossy(&buf[..n]);
             if req_head.starts_with("GET /v1/rustmesh/app/updates?force=true ") {
-                let body = r#"{"ok":true,"status":"update_available","current_version":"2.3.0","latest_version":"2.4.0","latest_tag":"v2.4.0","update_available":true,"release_url":"https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/tag/v2.4.0","asset_name":"rustmesh-v2.4.0-windows-x86_64.zip","message":"RustMesh v2.4.0 is ready to stage.","checked_at_utc":"2026-12-22T21:20:00Z"}"#;
+                let body = r#"{"ok":true,"status":"update_available","current_version":"2.3.0","latest_version":"2.4.0","latest_tag":"v2.4.0","update_available":true,"release_url":"https://github.com/joel-todd/RustMesh/releases/tag/v2.4.0","asset_name":"rustmesh-v2.4.0-windows-x86_64.zip","message":"RustMesh v2.4.0 is ready to stage.","checked_at_utc":"2026-12-22T21:20:00Z"}"#;
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     body.len(),
@@ -953,7 +953,7 @@ fn headless_egui_renders_app_updates_states_and_top_bar_indicator(
             "latest_version": "2.3.0",
             "latest_tag": "v2.3.0",
             "update_available": false,
-            "release_url": "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/tag/v2.3.0",
+            "release_url": "https://github.com/joel-todd/RustMesh/releases/tag/v2.3.0",
             "asset_name": "",
             "message": "RustMesh v2.3.0 is up to date.",
             "checked_at_utc": "2026-12-22T21:10:00Z"
@@ -1004,7 +1004,7 @@ fn headless_egui_renders_app_updates_states_and_top_bar_indicator(
             "latest_version": "2.4.0",
             "latest_tag": "v2.4.0",
             "update_available": true,
-            "release_url": "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/tag/v2.4.0",
+            "release_url": "https://github.com/joel-todd/RustMesh/releases/tag/v2.4.0",
             "asset_name": "rustmesh-v2.4.0-windows-x86_64.zip",
             "message": "A newer RustMesh release is available.",
             "checked_at_utc": "2026-12-22T21:15:00Z"

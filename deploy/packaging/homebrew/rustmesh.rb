@@ -1,11 +1,11 @@
 class Rustmesh < Formula
   desc "Zero-trust pure-Rust distributed GPU compute mesh and native desktop control plane"
-  homepage "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
+  homepage "https://github.com/joel-todd/RustMesh"
   license "Apache-2.0"
-  head "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh.git", branch: "main"
+  head "https://github.com/joel-todd/RustMesh.git", branch: "main"
 
   # For tagged stable releases, uncomment and populate the release tarball SHA-256:
-  # url "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/archive/refs/tags/v2.4.2.tar.gz"
+  # url "https://github.com/joel-todd/RustMesh/archive/refs/tags/v2.4.2.tar.gz"
   # sha256 "<release-tarball-sha256>"
 
   depends_on "rust" => :build

@@ -306,3 +306,18 @@ jobs:
           IMAGE="ghcr.io/${OWNER_LOWER}/rustmesh"
           docker buildx build --target runtime-prebuilt --platform linux/amd64,linux/arm64 --push \
             -t "${IMAGE}:${VER}" -t "${IMAGE}:latest" .
+  publish-mcp-registry:
+    needs: publish-oci
+    if: ${{ !cancelled() && needs.publish-oci.result == 'success' && inputs.platforms != 'macos-only' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish server.json to Official MCP Registry via GitHub OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz \
+            | tar -xz -C /usr/local/bin mcp-publisher
+          mcp-publisher login github-oidc
+          mcp-publisher publish server.json

@@ -6047,7 +6047,7 @@
   "externalReferences": [
     {
       "type": "vcs",
-      "url": "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
+      "url": "https://github.com/joel-todd/RustMesh"
     }
   ],
   "metadata": {
@@ -6074,7 +6074,7 @@
         "value": "0"
       }
     ],
-    "timestamp": "2026-12-30T04:12:54.634094600+00:00",
+    "timestamp": "2026-12-30T06:41:44.729571800+00:00",
     "tools": [
       {
         "name": "rustmesh-node sbom",

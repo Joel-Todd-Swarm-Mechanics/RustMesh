@@ -1,6 +1,6 @@
 [Unit]
 Description=RustMesh Encrypted QUIC Compute Node Agent
-Documentation=https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh
+Documentation=https://github.com/joel-todd/RustMesh
 After=network-online.target
 Wants=network-online.target
 

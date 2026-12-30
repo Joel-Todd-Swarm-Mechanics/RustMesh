@@ -1610,7 +1610,7 @@ mod tests {
     fn cross_os_one_click_deploy_script_bootstraps_verifies_sha256_and_blocks_injection() {
         let base_cfg = OneClickBootstrapConfig {
             os_family: "linux".into(),
-            release_base_url: "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/latest/download".into(),
+            release_base_url: "https://github.com/joel-todd/RustMesh/releases/latest/download".into(),
             version: "2.3.0".into(),
             max_vram_pct: 80,
             start_rpc: true,

@@ -1,6 +1,6 @@
 [Unit]
 Description=RustMesh Central GPU Compute & Encrypted QUIC Hub
-Documentation=https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh
+Documentation=https://github.com/joel-todd/RustMesh
 After=network-online.target
 Wants=network-online.target
 

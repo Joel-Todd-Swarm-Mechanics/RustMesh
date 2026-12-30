@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 
 use crate::*;
 
-const DEFAULT_PUBLIC_REPO_URL: &str = "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh";
+const DEFAULT_PUBLIC_REPO_URL: &str = "https://github.com/joel-todd/RustMesh";
 const APP_UPDATE_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const APP_UPDATE_HTTP_TIMEOUT: Duration = Duration::from_secs(12);
 const APP_UPDATE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);

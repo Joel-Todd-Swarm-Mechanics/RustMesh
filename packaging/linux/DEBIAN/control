@@ -3,8 +3,8 @@ Version: 2.7.0
 Section: utils
 Priority: optional
 Architecture: amd64
-Maintainer: Joel Todd <opensource@swarmmechanics.example>
-Homepage: https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh
+Maintainer: Joel Todd <maintainers@rustmesh.dev>
+Homepage: https://github.com/joel-todd/RustMesh
 Description: Pure-Rust distributed local GPU cluster over encrypted QUIC TLS 1.3
  RustMesh pools heterogeneous GPUs across Windows, Linux, and macOS into one
  OpenAI, Anthropic, and MCP compatible local inference endpoint with wire-compressed

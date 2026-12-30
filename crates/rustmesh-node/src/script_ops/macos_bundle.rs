@@ -39,7 +39,7 @@ pub fn render_macos_info_plist(version: &str) -> String {
     <key>CFBundleExecutable</key>
     <string>rustmesh-studio</string>
     <key>CFBundleIdentifier</key>
-    <string>io.swarmmechanics.rustmesh.studio</string>
+    <string>dev.rustmesh.studio</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -259,7 +259,7 @@ mod tests {
         #[cfg(target_os = "macos")]
         {
             let plist = render_macos_info_plist("2.6.0");
-            assert!(plist.contains("io.swarmmechanics.rustmesh.studio"));
+            assert!(plist.contains("dev.rustmesh.studio"));
             assert!(plist.contains("NSHighResolutionCapable"));
         }
         let _ = std::fs::remove_dir_all(&base);

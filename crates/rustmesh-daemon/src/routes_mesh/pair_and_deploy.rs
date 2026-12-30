@@ -882,7 +882,7 @@ pub(crate) async fn deploy_one_click_handler(
         .unwrap_or_else(|| {
             let repo = env!("CARGO_PKG_REPOSITORY").trim().trim_end_matches('/');
             if repo.is_empty() {
-                "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh/releases/latest/download".to_string()
+                "https://github.com/joel-todd/RustMesh/releases/latest/download".to_string()
             } else {
                 format!("{repo}/releases/latest/download")
             }

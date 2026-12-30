@@ -2,8 +2,8 @@
 
 **RustMesh** (`rustmesh-core`, `rustmesh-hw`, `rustmesh-net`, `rustmesh-daemon`, `rustmesh-node`, `rustmesh-studio`, and `rustmesh-tray`) was originally designed, architected, and authored by:
 
-- **Joel Todd (Swarm Mechanics)** (Original Creator, System Architect & Copyright Holder, 2026)
-  - Canonical Repository: <https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh>
+- **Joel Todd** (Original Creator, System Architect & Copyright Holder, 2026)
+  - Canonical Repository: <https://github.com/joel-todd/RustMesh>
 
 ## Downstream Fork & Redistribution Requirements (Apache-2.0 Section 4)
 

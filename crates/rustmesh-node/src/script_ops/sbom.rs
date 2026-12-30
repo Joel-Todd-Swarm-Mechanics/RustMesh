@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use super::{flag_value, has_flag};
 
-const FALLBACK_PUBLIC_REPO_URL: &str = "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh";
+const FALLBACK_PUBLIC_REPO_URL: &str = "https://github.com/joel-todd/RustMesh";
 
 pub(crate) fn resolve_repo_url_from_sources(
     explicit: Option<&str>,

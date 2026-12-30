@@ -30,7 +30,7 @@ Download the matching archive (`windows-x86_64`, `linux-x86_64` / `aarch64`, or 
 ### Option B: Build From Source
 
 ```bash
-git clone https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh.git
+git clone https://github.com/joel-todd/RustMesh.git
 cd RustMesh
 cargo build --release --workspace
 # Optional pure-Rust cross-OS install into user PATH (%LOCALAPPDATA%\RustMesh\bin on Windows, ~/.local/bin on Linux and macOS; --desktop-shortcut applies on Windows):

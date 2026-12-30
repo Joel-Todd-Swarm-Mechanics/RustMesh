@@ -1,13 +1,13 @@
 RustMesh
-Copyright 2026 Joel Todd (Swarm Mechanics) and RustMesh Contributors
-Canonical Upstream Repository: https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh
+Copyright 2026 Joel Todd and Joel Todd
+Canonical Upstream Repository: https://github.com/joel-todd/RustMesh
 
 Licensed under the Apache License, Version 2.0 (the "License").
 You may obtain a copy of the License in the LICENSE file at the root of this repository.
 
 MANDATORY ATTRIBUTION NOTICE (APACHE-2.0 SECTION 4(c) & 4(d)):
 This product includes original software architected and developed by Joel Todd
-(Swarm Mechanics, https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh). Any redistribution, fork, or derivative
+(https://github.com/joel-todd/RustMesh). Any redistribution, fork, or derivative
 work in Source or Object/Binary form must retain this NOTICE file and original
 authorship attribution intact. You may append your own attribution notices for
 your modifications alongside this notice, but you may not remove or obscure

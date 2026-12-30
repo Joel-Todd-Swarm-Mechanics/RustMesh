@@ -1,11 +1,16 @@
 #!/usr/bin/env sh
 # RustMesh Single-Command Linux & macOS Installer / Uninstaller.
+# Supports both zero-compile 1-line installation directly from GitHub Releases
+# (with SHA-256 verification against SHA256SUMS.txt) and local source builds.
 # Installs rustmesh-daemon, rustmesh-node, rustmesh-studio, and rustmesh-tray
-# into ~/.local/bin (or --prefix <dir>), with --dry-run and --uninstall support.
+# into ~/.local/bin (or --prefix <dir>).
 set -eu
 
 INSTALL_DIR="${HOME}/.local/bin"
 SOURCE_DIR=""
+REPO="${RUSTMESH_REPO:-joel-todd/RustMesh}"
+VERSION="${RUSTMESH_VERSION:-latest}"
+FROM_RELEASE=0
 UNINSTALL=0
 DRY_RUN=0
 
@@ -19,6 +24,18 @@ while [ "$#" -gt 0 ]; do
             SOURCE_DIR="$2"
             shift 2
             ;;
+        --repo)
+            REPO="$2"
+            shift 2
+            ;;
+        --version)
+            VERSION="$2"
+            shift 2
+            ;;
+        --from-release)
+            FROM_RELEASE=1
+            shift
+            ;;
         --uninstall)
             UNINSTALL=1
             shift
@@ -29,8 +46,11 @@ while [ "$#" -gt 0 ]; do
             ;;
         -h|--help)
             cat <<'EOF'
-Usage: install.sh [--source-dir <dir>] [--prefix <dir>] [--dry-run] [--uninstall]
-  --source-dir <dir>  Directory containing built rustmesh-* binaries (default: ../target/release)
+Usage: install.sh [OPTIONS]
+  --source-dir <dir>  Install locally built binaries instead of downloading a release
+  --from-release      Force downloading prebuilt binaries from GitHub Releases
+  --repo <owner/repo> GitHub repository (default: joel-todd/RustMesh)
+  --version <tag>     Release tag to install (default: latest)
   --prefix <dir>      Target bin directory (default: ~/.local/bin)
   --dry-run           Print planned actions without writing files
   --uninstall         Remove installed RustMesh binaries from --prefix
@@ -59,19 +79,108 @@ if [ "$UNINSTALL" -eq 1 ]; then
     exit 0
 fi
 
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-if [ -z "$SOURCE_DIR" ]; then
-    for cand in "${SCRIPT_DIR}/../target/release" "${SCRIPT_DIR}/bin" "${SCRIPT_DIR}"; do
-        if [ -f "${cand}/rustmesh-node" ]; then
-            SOURCE_DIR="$cand"
-            break
-        fi
-    done
+# 1. Use local Cargo release binaries if run from a cloned checkout (unless --from-release)
+if [ "$FROM_RELEASE" -eq 0 ] && [ -z "$SOURCE_DIR" ]; then
+    if [ -f "$0" ]; then
+        SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+        for cand in "${SCRIPT_DIR}/../target/release" "${SCRIPT_DIR}/bin" "${SCRIPT_DIR}"; do
+            if [ -f "${cand}/rustmesh-node" ]; then
+                SOURCE_DIR="$cand"
+                break
+            fi
+        done
+    fi
 fi
 
-if [ -z "$SOURCE_DIR" ] || [ ! -d "$SOURCE_DIR" ]; then
-    echo "Could not locate built RustMesh release binaries. Run 'cargo build --release --workspace' first or pass --source-dir <dir>." >&2
-    exit 1
+TEMP_STAGE=""
+cleanup() {
+    if [ -n "$TEMP_STAGE" ] && [ -d "$TEMP_STAGE" ]; then
+        rm -rf "$TEMP_STAGE"
+    fi
+}
+trap cleanup EXIT
+
+# 2. Download SHA-256 verified prebuilt archive from GitHub Releases
+if [ -z "$SOURCE_DIR" ]; then
+    OS_RAW="$(uname -s 2>/dev/null || echo unknown)"
+    ARCH_RAW="$(uname -m 2>/dev/null || echo unknown)"
+    case "${OS_RAW}:${ARCH_RAW}" in
+        Linux:x86_64|Linux:amd64)
+            TARGET="linux-x86_64"
+            ;;
+        Linux:aarch64|Linux:arm64)
+            TARGET="linux-aarch64"
+            ;;
+        Darwin:arm64|Darwin:aarch64)
+            TARGET="macos-aarch64"
+            ;;
+        *)
+            echo "[RustMesh] No prebuilt binary target for ${OS_RAW}/${ARCH_RAW}. Build from source with: cargo build --release --workspace" >&2
+            exit 1
+            ;;
+    esac
+
+    TAG="$VERSION"
+    if [ "$TAG" = "latest" ]; then
+        echo "[RustMesh] Resolving latest release from ${REPO}..."
+        TAG="$(curl -fsSL -H "User-Agent: RustMesh-Installer" "https://api.github.com/repos/${REPO}/releases/latest" \
+            | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+        if [ -z "$TAG" ]; then
+            echo "[RustMesh] Could not resolve latest release tag from GitHub." >&2
+            exit 1
+        fi
+    else
+        case "$TAG" in
+            v*) ;;
+            *) TAG="v${TAG}" ;;
+        esac
+    fi
+
+    ARCHIVE="rustmesh-${TAG}-${TARGET}.tar.gz"
+    BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+    ARCHIVE_URL="${BASE_URL}/${ARCHIVE}"
+    SUMS_URL="${BASE_URL}/SHA256SUMS.txt"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would download ${ARCHIVE_URL}"
+        echo "[DRY-RUN] Would verify SHA-256 against ${SUMS_URL}"
+        echo "[DRY-RUN] Would install binaries into ${INSTALL_DIR}"
+        exit 0
+    fi
+
+    TEMP_STAGE="$(mktemp -d)"
+    echo "[RustMesh] Downloading ${ARCHIVE} (${TAG})..."
+    if ! curl -fsSL -H "User-Agent: RustMesh-Installer" "$ARCHIVE_URL" -o "${TEMP_STAGE}/${ARCHIVE}"; then
+        echo "[RustMesh] Prebuilt archive '${ARCHIVE}' is not attached to ${TAG} yet." >&2
+        echo "  Install from source in 2 minutes: git clone https://github.com/${REPO}.git && cd RustMesh && cargo build --release --workspace && ./scripts/install.sh" >&2
+        exit 1
+    fi
+    curl -fsSL -H "User-Agent: RustMesh-Installer" "$SUMS_URL" -o "${TEMP_STAGE}/SHA256SUMS.txt"
+
+    EXPECTED_HASH="$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' "${TEMP_STAGE}/SHA256SUMS.txt")"
+    if [ -z "$EXPECTED_HASH" ]; then
+        echo "[RustMesh] SHA256SUMS.txt does not list '${ARCHIVE}'." >&2
+        exit 1
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL_HASH="$(sha256sum "${TEMP_STAGE}/${ARCHIVE}" | awk '{ print tolower($1) }')"
+    else
+        ACTUAL_HASH="$(shasum -a 256 "${TEMP_STAGE}/${ARCHIVE}" | awk '{ print tolower($1) }')"
+    fi
+    if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
+        echo "[RustMesh] SHA-256 mismatch for ${ARCHIVE}! Expected ${EXPECTED_HASH}, got ${ACTUAL_HASH}." >&2
+        exit 1
+    fi
+    echo "[RustMesh] SHA-256 verified."
+
+    mkdir -p "${TEMP_STAGE}/extracted"
+    tar -xzf "${TEMP_STAGE}/${ARCHIVE}" -C "${TEMP_STAGE}/extracted"
+    NODE_PATH="$(find "${TEMP_STAGE}/extracted" -type f -name 'rustmesh-node' | head -n 1)"
+    if [ -z "$NODE_PATH" ]; then
+        echo "[RustMesh] Archive '${ARCHIVE}' did not contain rustmesh-node." >&2
+        exit 1
+    fi
+    SOURCE_DIR="$(dirname "$NODE_PATH")"
 fi
 
 FOUND=""

@@ -5,12 +5,11 @@ type: software
 version: "2.7.0"
 date-released: "2026-12-29"
 license: "Apache-2.0"
-repository-code: "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
-url: "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh"
+repository-code: "https://github.com/joel-todd/RustMesh"
+url: "https://github.com/joel-todd/RustMesh"
 authors:
   - family-names: "Todd"
     given-names: "Joel"
-    affiliation: "Swarm Mechanics"
 keywords:
   - rust
   - distributed-inference

@@ -560,7 +560,7 @@ pub async fn models_pull_handler(
                 .ok()
                 .map(|s| s.trim().trim_end_matches('/').to_string())
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "https://github.com/Joel-Todd-Swarm-Mechanics/RustMesh".to_string());
+                .unwrap_or_else(|| "https://github.com/joel-todd/RustMesh".to_string());
             let rel_url = format!(
                 "{repo_base}/releases/download/v{}/{fname}",
                 env!("CARGO_PKG_VERSION")
