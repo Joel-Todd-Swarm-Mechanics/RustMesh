@@ -79,7 +79,7 @@ fn pack(kind: Kind, src: &[u8], dst: &mut [u8], block: usize, step: usize) -> Re
         .chunks_exact(step)
         .zip(dst.chunks_exact_mut(block / 16 * 24))
     {
-        for (k, record) in records.chunks_exact_mut(24).enumerate() {
+        for (k, record) in records.as_chunks_mut::<24>().0.iter_mut().enumerate() {
             let s = k / 2;
             let (d, m) = match kind {
                 Kind::Q8 => (half(b, 0), 0.),

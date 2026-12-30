@@ -755,11 +755,11 @@ mod cuda_qbox {
             };
             let q_elems = keys.n_tiles * 64;
             let mut q_packed = Vec::with_capacity(q_elems * 2);
-            for t in 0..keys.n_tiles {
-                q_packed.extend_from_slice(&pq.polar_tiles[t]);
+            for tile in pq.polar_tiles.iter().take(keys.n_tiles) {
+                q_packed.extend_from_slice(tile);
             }
-            for t in 0..keys.n_tiles {
-                q_packed.extend_from_slice(&pq.qjl_tiles[t]);
+            for tile in pq.qjl_tiles.iter().take(keys.n_tiles) {
+                q_packed.extend_from_slice(tile);
             }
             let q_stride = (q_elems * 4) as u64;
             let mut d_q_polar = c.d_q_packed;

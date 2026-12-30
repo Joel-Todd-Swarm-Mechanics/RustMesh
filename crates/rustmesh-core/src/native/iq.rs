@@ -124,7 +124,7 @@ unsafe fn dot_rows<const FORMAT: u8, const BYTES: usize>(row: &[u8], input: &[f3
     let mut acc = _mm256_setzero_ps();
     let positions = _mm256_setr_epi32(0, 2, 4, 6, 8, 10, 12, 14);
     let sign_shifts = _mm256_setr_epi32(31, 30, 29, 28, 27, 26, 25, 24);
-    for (bi, bytes) in row.chunks_exact(BYTES).enumerate() {
+    for (bi, bytes) in row.as_chunks::<BYTES>().0.iter().enumerate() {
         let base = half(bytes, 0);
         for group in 0..8 {
             let ctrl = if FORMAT == 1 || FORMAT == 4 {
