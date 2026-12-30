@@ -292,7 +292,7 @@ jobs:
           tar -xzf "oci-assets/rustmesh-${{ inputs.tag }}-linux-aarch64.tar.gz" --strip-components=1 -C prebuilt/arm64 "rustmesh-${{ inputs.tag }}-linux-aarch64/rustmesh-node"
           chmod +x prebuilt/amd64/rustmesh-node prebuilt/arm64/rustmesh-node
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Smoke-test local OCI MCP stdio initialize and tools/list
         shell: bash
         run: |
