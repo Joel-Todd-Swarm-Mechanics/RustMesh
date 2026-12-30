@@ -4471,17 +4471,17 @@
       "version": "1.13.3"
     },
     {
-      "bom-ref": "pkg:cargo/tokio@1.55.0",
+      "bom-ref": "pkg:cargo/tokio@1.55.1",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+          "content": "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
         }
       ],
       "name": "tokio",
-      "purl": "pkg:cargo/tokio@1.55.0",
+      "purl": "pkg:cargo/tokio@1.55.1",
       "type": "library",
-      "version": "1.55.0"
+      "version": "1.55.1"
     },
     {
       "bom-ref": "pkg:cargo/tokio-macros@2.7.2",
@@ -6074,7 +6074,7 @@
         "value": "0"
       }
     ],
-    "timestamp": "2026-12-30T21:01:45.112171+00:00",
+    "timestamp": "2026-12-30T21:32:11.192347300+00:00",
     "tools": [
       {
         "name": "rustmesh-node sbom",

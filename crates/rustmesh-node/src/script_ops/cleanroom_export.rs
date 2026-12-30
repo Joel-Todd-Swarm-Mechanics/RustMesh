@@ -28,6 +28,7 @@ const PUBLIC_ROOT_FILES: &[&str] = &[
     "LICENSE",
     "NOTICE",
     "CONTRIBUTING.md",
+    "PRIVACY.md",
     "SECURITY.md",
     "GOVERNANCE.md",
     "CODE_OF_CONDUCT.md",
