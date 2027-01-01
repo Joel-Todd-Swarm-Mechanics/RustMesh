@@ -1476,3 +1476,152 @@ fn tundra_v020_ampere_command_builder_kv_type_offload_cvec_and_guards() {
     }
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn worker_pin_toggle_and_swappable_idle_policy_guards() {
+    let mut sup = RealProcessSupervisor::new();
+    let attached = sup
+        .attach_external_http_worker(
+            "ext-llama",
+            RealEngineKind::LlamaServer,
+            11_590,
+            "Sample-Model-A",
+            4_096,
+        )
+        .expect("attach external worker");
+    assert!(attached.ready);
+
+    // Pin worker: keep_warm=true, idle_ttl_secs=0
+    let pinned = sup
+        .set_worker_pin("ext-llama", true, None)
+        .expect("pin worker");
+    assert!(pinned.keep_warm);
+    assert_eq!(pinned.idle_ttl_secs, 0);
+
+    // Unpin worker with custom TTL clamped to [30, 86400]
+    let unpinned = sup
+        .set_worker_pin("ext-llama", false, Some(10))
+        .expect("unpin worker");
+    assert!(!unpinned.keep_warm);
+    assert_eq!(unpinned.idle_ttl_secs, 30);
+
+    // Unknown worker returns clear error
+    assert!(sup.set_worker_pin("does-not-exist", true, None).is_err());
+
+    // Attached external worker (child == None) is NEVER returned by swappable local eviction
+    assert!(sup.list_swappable_idle_local_workers("", true).is_empty());
+
+    // Verify policy guard on LiveChildWorker fields directly (pin, active requests, exclude alias)
+    let w_ref = sup.workers.get_mut("ext-llama").expect("worker present");
+    w_ref.uses_local_hub_gpu = true;
+    w_ref.keep_warm = false;
+    w_ref.live_requests_running = Some(0);
+    w_ref.live_requests_waiting = Some(0);
+    assert!(lifecycle::is_swappable_idle_local_policy_match(w_ref, "", false));
+    assert!(
+        !lifecycle::is_swappable_idle_local_policy_match(w_ref, "sample-model-a", false),
+        "must exclude incoming model alias"
+    );
+
+    w_ref.keep_warm = true;
+    assert!(
+        !lifecycle::is_swappable_idle_local_policy_match(w_ref, "", false),
+        "pinned worker must be protected from automatic eviction"
+    );
+    assert!(
+        lifecycle::is_swappable_idle_local_policy_match(w_ref, "", true),
+        "explicit include_pinned override allows operator hot-swap eviction"
+    );
+
+    w_ref.keep_warm = false;
+    w_ref.live_requests_running = Some(1);
+    assert!(
+        !lifecycle::is_swappable_idle_local_policy_match(w_ref, "", true),
+        "active in-flight worker must NEVER be evicted"
+    );
+}
+
+#[test]
+fn cpu_coexec_command_never_emits_high_priority_flag() {
+    let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let uid = uuid::Uuid::new_v4().simple();
+    let model_path = std::env::temp_dir().join(format!("prio_guard_unit_{uid}.gguf"));
+    let fake_bin = std::env::temp_dir().join(format!(
+        "prio_guard_llama_{uid}{}",
+        if cfg!(windows) { ".exe" } else { "" }
+    ));
+    std::fs::write(&model_path, b"GGUF\x03\x00\x00\x00").expect("write dummy gguf");
+    std::fs::write(&fake_bin, b"dummy").expect("write dummy llama-server");
+    let prior_bin = std::env::var_os("RUSTMESH_LLAMA_SERVER_BIN");
+    std::env::set_var("RUSTMESH_LLAMA_SERVER_BIN", &fake_bin);
+    let req = SpawnWorkerRequest {
+        worker_id: "prio-guard-test".into(),
+        engine: RealEngineKind::LlamaServerRpc.as_str().into(),
+        model: model_path.to_string_lossy().to_string(),
+        context_tokens: Some(8192),
+        parallel_slots: Some(1),
+        cpu_threads: Some(8),
+        rpc_peers: vec!["127.0.0.1:60052".into()],
+        ..Default::default()
+    };
+    let sup = RealProcessSupervisor::new();
+    let built = sup.build_launch_command(&req, 20_000);
+    if let Some(v) = prior_bin {
+        std::env::set_var("RUSTMESH_LLAMA_SERVER_BIN", v);
+    } else {
+        std::env::remove_var("RUSTMESH_LLAMA_SERVER_BIN");
+    }
+    let _ = std::fs::remove_file(&model_path);
+    let _ = std::fs::remove_file(&fake_bin);
+    let built = built.expect("build rpc launch command");
+    assert!(
+        !built.args.iter().any(|a| a == "--prio"),
+        "inference workers must never self-elevate via --prio above rustmesh-daemon: {:?}",
+        built.args
+    );
+}
+
+#[test]
+fn loopback_port_allocator_advances_round_robin_past_stale_pool_ports() {
+    let sup = RealProcessSupervisor::new();
+    let p1 = sup.allocate_loopback_port(None).expect("allocate port 1");
+    let p2 = sup.allocate_loopback_port(None).expect("allocate port 2");
+    assert_ne!(
+        p1, p2,
+        "consecutive spawns must advance round-robin instead of immediately colliding on stale keep-alive port {p1}"
+    );
+    assert!((11440..11540).contains(&p1));
+    assert!((11440..11540).contains(&p2));
+}
+
+#[test]
+fn last_exited_stderr_uses_fifo_eviction_not_alphabetical_keys() {
+    let mut sup = RealProcessSupervisor::new();
+    for i in 0..24 {
+        sup.record_exited_stderr(
+            format!("sp-managed-99999-{i:02}"),
+            "stopped_by_operator_or_yield".to_string(),
+        );
+    }
+    // Alphabetically-earlier worker IDs stopped recently MUST NOT be evicted immediately
+    // when subsequent alphabetically-later IDs are stopped!
+    sup.record_exited_stderr(
+        "auto-396e5e13e69d2a754ee8".to_string(),
+        "stopped_by_operator_or_yield".to_string(),
+    );
+    sup.record_exited_stderr(
+        "sp-managed-103444-3".to_string(),
+        "stopped_by_operator_or_yield".to_string(),
+    );
+    for i in 24..40 {
+        sup.record_exited_stderr(
+            format!("sp-managed-99999-{i:02}"),
+            "stopped_by_operator_or_yield".to_string(),
+        );
+    }
+    assert!(sup.was_stopped_by_operator_or_yield("auto-396e5e13e69d2a754ee8"));
+    assert!(sup.was_stopped_by_operator_or_yield("sp-managed-103444-3"));
+    let (alive, tail) = sup.check_worker_alive_and_stderr("sp-managed-103444-3");
+    assert!(!alive);
+    assert_eq!(tail, "stopped_by_operator_or_yield");
+}

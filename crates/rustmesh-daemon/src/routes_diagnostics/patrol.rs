@@ -109,6 +109,22 @@ pub(crate) fn should_defer_peer_thermal_flush(
         || recent_activity_age_s.is_some_and(|age| age < PEER_RECENT_SERVE_GRACE_SECS)
 }
 
+/// Computes the dynamic external-VRAM ceiling (in MiB) above which `auto_resume_local_gpu`
+/// keeps the Hub GPU yielded to protect an active external training/LLM co-tenant, while still
+/// permitting normal desktop compositor VRAM (e.g. `~3.2 GiB` on a `24 GiB` Windows 11 desktop
+/// with `> 20 GiB` free and `wddm_spill_risk=false`) to auto-resume cleanly after thermal cooldown.
+pub(crate) fn external_cotenant_resume_ceiling_mib(total_vram_mib: u64, shield_pct: u8) -> u64 {
+    if total_vram_mib == 0 {
+        return 2_048;
+    }
+    let resume_pct = shield_pct.clamp(50, 95).saturating_sub(40).clamp(25, 35) as u64;
+    total_vram_mib
+        .saturating_mul(resume_pct)
+        .checked_div(100)
+        .unwrap_or(2_048)
+        .max(2_048)
+}
+
 /// Validates whether `auto_yield_local_gpu` may actually activate yield and drain local Hub workers.
 /// Returns `Ok(is_thermal)` when justified, or `Err(reason)` when telemetry is stalled/zero or
 /// neither thermal nor external-VRAM/exhaustion thresholds are met.
@@ -126,31 +142,36 @@ pub(crate) fn should_execute_auto_yield_local_gpu(
         ));
     }
     let is_thermal = gpu_temp_c >= yield_c;
+    let ext_ceiling = external_cotenant_resume_ceiling_mib(total_vram_mib, 75);
     if !is_thermal
-        && external_vram_mib < 2_048
+        && external_vram_mib < ext_ceiling
         && (total_vram_mib == 0 || free_vram_mib >= 768)
     {
         return Err(format!(
-            "Refused auto_yield_local_gpu: below thermal guard ({}°C < {}°C) with low external VRAM ({} MiB < 2048 MiB) and safe free VRAM ({} MiB >= 768 MiB); zero workers drained.",
-            gpu_temp_c, yield_c, external_vram_mib, free_vram_mib
+            "Refused auto_yield_local_gpu: below thermal guard ({}°C < {}°C) with low external VRAM ({} MiB < {} MiB) and safe free VRAM ({} MiB >= 768 MiB); zero workers drained.",
+            gpu_temp_c, yield_c, external_vram_mib, ext_ceiling, free_vram_mib
         ));
     }
     Ok(is_thermal)
 }
 
 /// Validates whether `auto_resume_local_gpu` may clear Yield Local GPU and re-admit the Hub GPU.
-/// Refuses to resume while an external co-tenant still owns `>= 2048 MiB` VRAM or `wddm_spill_risk`
-/// is active, eliminating 60-second yield/resume ping-pong flaps during cool idle external workloads.
+/// Refuses to resume while an active external co-tenant exceeds the GPU's dynamic VRAM ceiling
+/// or `wddm_spill_risk` is active, preventing ping-pong flaps without deadlocking on normal
+/// desktop compositor VRAM after thermal cooldown.
 pub(crate) fn should_execute_auto_resume_local_gpu(
     gpu_temp_c: u32,
     resume_c: u32,
     external_vram_mib: u64,
+    total_vram_mib: u64,
+    shield_pct: u8,
     wddm_spill_risk: bool,
 ) -> Result<(), String> {
-    if wddm_spill_risk || external_vram_mib >= 2_048 {
+    let ext_ceiling = external_cotenant_resume_ceiling_mib(total_vram_mib, shield_pct);
+    if wddm_spill_risk || external_vram_mib >= ext_ceiling {
         return Err(format!(
-            "Deferred auto_resume_local_gpu: external co-tenant still occupies {} MiB VRAM (wddm_spill_risk={}); keeping Hub GPU yielded.",
-            external_vram_mib, wddm_spill_risk
+            "Deferred auto_resume_local_gpu: external co-tenant still occupies {} MiB VRAM (ceiling {} MiB, wddm_spill_risk={}); keeping Hub GPU yielded.",
+            external_vram_mib, ext_ceiling, wddm_spill_risk
         ));
     }
     if gpu_temp_c > resume_c {
@@ -697,15 +718,17 @@ pub(crate) async fn execute_patrol_cycle_async(st: &DaemonState) -> Value {
                 }
             }
             "auto_resume_local_gpu" => {
-                let resume_c = st
+                let (resume_c, shield_pct) = st
                     .patrol
                     .lock()
-                    .map(|p| p.thresholds.thermal_resume_c)
-                    .unwrap_or(65);
+                    .map(|p| (p.thresholds.thermal_resume_c, p.thresholds.hub_vram_shield_pct))
+                    .unwrap_or((65, 75));
                 match should_execute_auto_resume_local_gpu(
                     tel.gpu_temp_c,
                     resume_c,
                     tel.external_vram_mib,
+                    tel.total_vram_mib,
+                    shield_pct,
                     tel.wddm_spill_risk,
                 ) {
                     Err(msg) => (false, msg, b.variational_free_energy),
@@ -1133,8 +1156,14 @@ mod peer_flush_guard_tests {
         };
         let busy_beliefs = engine.evaluate_patrol_cycle(&[busy_obs], 1_798_560_000);
         assert_eq!(busy_beliefs[0].recommended_action, "none");
-        assert!(should_execute_auto_resume_local_gpu(44, 65, 20_817, true).is_err());
-        assert!(should_execute_auto_resume_local_gpu(44, 65, 20_817, false).is_err());
+        assert!(should_execute_auto_resume_local_gpu(44, 65, 20_817, 24_564, 75, true).is_err());
+        assert!(should_execute_auto_resume_local_gpu(44, 65, 20_817, 24_564, 75, false).is_err());
+        // Active 9 GiB external model on 24 GiB GPU must still stay yielded (> 35% ceiling ~8,597 MiB)
+        assert!(should_execute_auto_resume_local_gpu(44, 65, 8_846, 24_564, 75, false).is_err());
+
+        // Normal Windows desktop compositor VRAM (~3.3 GiB on 24 GiB GPU, wddm_spill_risk=false)
+        // MUST auto-resume cleanly once cooled <= resume_c instead of permanently deadlocking!
+        assert!(should_execute_auto_resume_local_gpu(47, 64, 3_353, 24_564, 75, false).is_ok());
 
         // Once the external co-tenant exits (`wddm_spill_risk=false`, low external VRAM), resume cleanly!
         let clear_obs = EndpointPatrolObservation {
@@ -1158,7 +1187,7 @@ mod peer_flush_guard_tests {
         };
         let clear_beliefs = engine.evaluate_patrol_cycle(&[clear_obs], 1_798_560_060);
         assert_eq!(clear_beliefs[0].recommended_action, "auto_resume_local_gpu");
-        assert!(should_execute_auto_resume_local_gpu(44, 65, 900, false).is_ok());
+        assert!(should_execute_auto_resume_local_gpu(44, 65, 900, 24_564, 75, false).is_ok());
     }
 }
 

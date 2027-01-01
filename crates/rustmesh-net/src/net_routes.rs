@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -177,19 +178,7 @@ pub fn parse_unix_ip_addr_interfaces(text: &str) -> Vec<LocalIpv4Interface> {
     out
 }
 
-/// Discovers active local IPv4 interfaces with OS adapter metadata (zero external crates),
-/// cached for 15 seconds so burst control-plane requests never trigger an `ipconfig`/`ip` storm.
-pub fn discover_local_ipv4_interfaces() -> Vec<LocalIpv4Interface> {
-    type IfaceCache = Mutex<Option<(Instant, Vec<LocalIpv4Interface>)>>;
-    static IFACE_CACHE: std::sync::OnceLock<IfaceCache> = std::sync::OnceLock::new();
-    let cache = IFACE_CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock() {
-        if let Some((ts, ref cached)) = *guard {
-            if ts.elapsed() < Duration::from_secs(15) {
-                return cached.clone();
-            }
-        }
-    }
+fn probe_local_ipv4_interfaces_live() -> Vec<LocalIpv4Interface> {
     let capture = |program: &str, args: &[&str]| -> Option<String> {
         let mut cmd = Command::new(program);
         cmd.args(args);
@@ -228,6 +217,51 @@ pub fn discover_local_ipv4_interfaces() -> Vec<LocalIpv4Interface> {
             is_virtual_or_vpn: true,
         });
     }
+    list
+}
+
+/// Discovers active local IPv4 interfaces with OS adapter metadata (zero external crates).
+/// Uses single-flight cold init + stale-while-revalidate background refresh (15s TTL) so
+/// burst control-plane requests NEVER trigger a thundering-herd `ipconfig`/`ip` storm.
+pub fn discover_local_ipv4_interfaces() -> Vec<LocalIpv4Interface> {
+    type IfaceCache = Mutex<Option<(Instant, Vec<LocalIpv4Interface>)>>;
+    static IFACE_CACHE: std::sync::OnceLock<IfaceCache> = std::sync::OnceLock::new();
+    static IFACE_COLD_INIT_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+    static IFACE_REFRESH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+    let cache = IFACE_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, ref cached)) = *guard {
+            if ts.elapsed() >= Duration::from_secs(15)
+                && IFACE_REFRESH_IN_FLIGHT
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                let _ = std::thread::Builder::new()
+                    .name("rustmesh-iface-refresh".into())
+                    .spawn(|| {
+                        let fresh = probe_local_ipv4_interfaces_live();
+                        if let Some(c) = IFACE_CACHE.get() {
+                            if let Ok(mut g) = c.lock() {
+                                *g = Some((Instant::now(), fresh));
+                            }
+                        }
+                        IFACE_REFRESH_IN_FLIGHT.store(false, Ordering::Release);
+                    });
+            }
+            return cached.clone();
+        }
+    }
+
+    // Single-flight cold initialization so concurrent first callers never stampede OS probes.
+    let init_lock = IFACE_COLD_INIT_LOCK.get_or_init(|| Mutex::new(()));
+    let _init_guard = init_lock.lock().unwrap_or_else(|p| p.into_inner());
+    if let Ok(guard) = cache.lock() {
+        if let Some((_, ref cached)) = *guard {
+            return cached.clone();
+        }
+    }
+    let list = probe_local_ipv4_interfaces_live();
     if let Ok(mut guard) = cache.lock() {
         *guard = Some((Instant::now(), list.clone()));
     }

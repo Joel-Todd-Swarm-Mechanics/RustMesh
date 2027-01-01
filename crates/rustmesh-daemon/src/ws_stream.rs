@@ -20,9 +20,9 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     cluster_diagnostics_handler, engines_updates_handler, global_compute_state_handler,
-    hardware_api, horizon_kv_status_handler, mesh_peers_handler, oob_profiles_get_handler,
-    operator_notifications_handler, patrol_state_handler, peers_inventory_handler, v2_features,
-    DaemonState, EngineUpdatesQuery, InventoryQuery,
+    hardware_api, horizon_kv_status_handler, kv_sessions_list_handler, mesh_peers_handler,
+    oob_profiles_get_handler, operator_notifications_handler, patrol_state_handler,
+    peers_inventory_handler, v2_features, DaemonState, EngineUpdatesQuery, InventoryQuery,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -83,6 +83,7 @@ struct WsHubSlowSectionCache {
     engine_updates: Option<WsTtlSlot>,
     hardware_matrix: Option<WsTtlSlot>,
     horizon_kv: Option<WsTtlSlot>,
+    kv_sessions: Option<WsTtlSlot>,
 }
 
 fn ws_slow_section_cache() -> &'static Mutex<HashMap<String, WsHubSlowSectionCache>> {
@@ -173,6 +174,25 @@ async fn cached_horizon_kv_ws(st: &DaemonState) -> Value {
     fresh
 }
 
+async fn cached_kv_sessions_ws(st: &DaemonState) -> Value {
+    let hub_id = st.mesh_hub.identity.node_id.clone();
+    if let Ok(guard) = ws_slow_section_cache().lock() {
+        if let Some(slot) = guard.get(&hub_id).and_then(|c| c.kv_sessions.as_ref()) {
+            if slot.captured_at.elapsed() < WS_SLOW_SECTION_TTL {
+                return slot.value.clone();
+            }
+        }
+    }
+    let fresh = kv_sessions_list_handler(State(st.clone())).await.0;
+    if let Ok(mut guard) = ws_slow_section_cache().lock() {
+        guard.entry(hub_id).or_default().kv_sessions = Some(WsTtlSlot {
+            captured_at: Instant::now(),
+            value: fresh.clone(),
+        });
+    }
+    fresh
+}
+
 async fn build_ws_snapshot_json(st: &DaemonState, scope: WsTelemetryScope) -> Value {
     match scope {
         WsTelemetryScope::Tray => {
@@ -187,7 +207,7 @@ async fn build_ws_snapshot_json(st: &DaemonState, scope: WsTelemetryScope) -> Va
         WsTelemetryScope::Studio => {
             // Stream live engine build + skew state directly on WS alongside real-time telemetry;
             // raw signed join tickets remain on-demand from /v1/rustmesh/mesh/ticket.
-            let (cs, diag, peers, patrol, inv, notifs, bench, skv, hw_mat, oob_prof, fleet_models, eng_upd, hkv) = tokio::join!(
+            let (cs, diag, peers, patrol, inv, notifs, bench, skv, hw_mat, oob_prof, fleet_models, eng_upd, hkv, kv_sess) = tokio::join!(
                 global_compute_state_handler(State(st.clone())),
                 cluster_diagnostics_handler(State(st.clone())),
                 mesh_peers_handler(State(st.clone())),
@@ -201,6 +221,7 @@ async fn build_ws_snapshot_json(st: &DaemonState, scope: WsTelemetryScope) -> Va
                 v2_features::models_fleet_handler(State(st.clone())),
                 cached_engine_updates_ws(st),
                 cached_horizon_kv_ws(st),
+                cached_kv_sessions_ws(st),
             );
             json!({
                 "type": "snapshot",
@@ -216,6 +237,7 @@ async fn build_ws_snapshot_json(st: &DaemonState, scope: WsTelemetryScope) -> Va
                 "benchmark": bench.0,
                 "sticky_kv": skv.0,
                 "horizon_kv": hkv,
+                "kv_sessions": kv_sess,
                 "hardware_matrix": hw_mat,
                 "oob_profiles": oob_prof.0,
                 "fleet_models": fleet_models.0,
@@ -233,13 +255,21 @@ fn ws_snapshot_cache() -> &'static Mutex<WsSnapshotCacheMap> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn ws_snapshot_singleflight(scope: WsTelemetryScope) -> &'static tokio::sync::Mutex<()> {
-    static STUDIO_FLIGHT: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-    static TRAY_FLIGHT: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-    match scope {
-        WsTelemetryScope::Studio => STUDIO_FLIGHT.get_or_init(|| tokio::sync::Mutex::new(())),
-        WsTelemetryScope::Tray => TRAY_FLIGHT.get_or_init(|| tokio::sync::Mutex::new(())),
+type WsSingleflightMap = HashMap<(String, WsTelemetryScope), std::sync::Arc<tokio::sync::Mutex<()>>>;
+
+fn ws_snapshot_singleflight(
+    key: &(String, WsTelemetryScope),
+) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static FLIGHTS: OnceLock<Mutex<WsSingleflightMap>> = OnceLock::new();
+    let map = FLIGHTS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() > 64 {
+        guard.retain(|_, lock| std::sync::Arc::strong_count(lock) > 1);
     }
+    guard
+        .entry(key.clone())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
 }
 
 async fn build_coalesced_snapshot_text(
@@ -257,7 +287,8 @@ async fn build_coalesced_snapshot_text(
             }
         }
     }
-    let _singleflight = ws_snapshot_singleflight(scope).lock().await;
+    let flight_lock = ws_snapshot_singleflight(&key);
+    let _singleflight = flight_lock.lock().await;
     if !bypass_cache {
         if let Ok(guard) = ws_snapshot_cache().lock() {
             if let Some((ts, cached)) = guard.get(&key) {

@@ -1210,3 +1210,106 @@ fn vision_projector_mode_forwards_mmproj_and_renders_live_vision_and_turboquant_
         "expected Vision projector mode selector"
     );
 }
+
+#[test]
+fn kv_sessions_hotswap_ws_decode_timeout_and_headless_render() {
+    assert_eq!(
+        api::select_action_timeout("/v1/rustmesh/models/hot-swap"),
+        Duration::from_secs(900),
+        "cluster hot-swap must use the 900s long-running action timeout"
+    );
+
+    let snap_arc = std::sync::Arc::new(std::sync::Mutex::new(std::sync::Arc::new(
+        ClusterLiveSnapshot::default(),
+    )));
+    let ws_frame = json!({
+        "emitted_at_epoch_ms": 1_798_700_000_000u64,
+        "compute_state": {
+            "managed_os_workers": [
+                {
+                    "worker_id": "w-hot-1",
+                    "engine": "llama_server",
+                    "served_model_alias": "Sample-Model-A",
+                    "base_url": "http://127.0.0.1:11501/v1",
+                    "ready": true,
+                    "alive": true,
+                    "keep_warm": true,
+                    "applied_optimisations": ["swa_full_slot_retention=on"]
+                }
+            ]
+        },
+        "sticky_kv": {
+            "total_hits": 9,
+            "total_misses": 1,
+            "hit_ratio": 0.9,
+            "total_prompt_tokens_saved": 18_432
+        },
+        "kv_sessions": {
+            "ok": true,
+            "session_count": 1,
+            "total_compressed_mib": 14.25,
+            "aggregate_compression_ratio_x": 3.4,
+            "sessions": [
+                {
+                    "session_id": "autoswap-sample-model-a-12345678",
+                    "model": "Sample-Model-A",
+                    "slot_id": 0,
+                    "tokens_saved": 8_192,
+                    "raw_bytes": 50_855_936,
+                    "compressed_bytes": 14_942_208,
+                    "compression_ratio_x": 3.4,
+                    "encoding": "byte_shuffle2_lz4",
+                    "save_ms": 12.4,
+                    "last_cold_resume_ms": 9.8
+                }
+            ]
+        }
+    });
+    api::apply_ws_snapshot(&snap_arc, &ws_frame);
+    let snap = snap_arc
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    assert_eq!(snap.kv_sessions["session_count"], json!(1));
+    assert_eq!(snap.sticky_kv["total_prompt_tokens_saved"], json!(18_432));
+
+    let mut app = RustMeshStudioApp::new("http://127.0.0.1:1".to_string());
+    app.open_page(NavTab::HardwareAndBench, Page::Load);
+    let ctx = egui::Context::default();
+    theme::apply_2027_obsidian_theme(&ctx);
+    let out = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1400.0, 2600.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.render_local_model_loader_card(ui, &snap);
+            });
+        },
+    );
+    let mut texts = Vec::new();
+    for c in &out.shapes {
+        collect_painted_texts(&c.shape, &mut texts);
+    }
+    for expected in [
+        "PINNED",
+        "SWA-FULL",
+        "Save KV",
+        "Saved KV Sessions & Hot-Swap Cache",
+        "1 SAVED",
+        "STICKY KV 90.0% · 18432 TOK SAVED",
+        "autoswap-sample-model-a-12345678",
+        "RESUMED 9.8 ms",
+        "Cold Resume",
+        "Hot-Swap & Resume",
+    ] {
+        assert!(
+            texts.iter().any(|t| t.contains(expected)),
+            "expected '{expected}' in rendered Studio loader UI, got: {texts:?}"
+        );
+    }
+}

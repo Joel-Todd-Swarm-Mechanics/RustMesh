@@ -72,6 +72,46 @@ fn list_kv_session_records() -> Vec<PersistedKvSessionMeta> {
     out
 }
 
+pub(crate) fn autoswap_session_id_for_model(model_alias: &str) -> String {
+    let clean_alias = model_alias.trim();
+    let slug: String = clean_alias
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(36)
+        .collect();
+    let hash = blake3::hash(clean_alias.to_ascii_lowercase().as_bytes()).to_hex();
+    let short_hash = &hash[..8];
+    if slug.is_empty() {
+        format!("autoswap-{short_hash}")
+    } else {
+        format!("autoswap-{slug}-{short_hash}")
+    }
+}
+
+pub(crate) fn has_persisted_kv_session(session_id: &str) -> bool {
+    let Ok(clean) = sanitize_session_id(session_id) else {
+        return false;
+    };
+    kv_slots_root_dir().join(format!("{clean}.rmkv")).is_file()
+}
+
+fn supports_llama_slot_save_restore(engine: crate::process_supervisor::RealEngineKind) -> bool {
+    matches!(
+        engine,
+        crate::process_supervisor::RealEngineKind::LlamaServer
+            | crate::process_supervisor::RealEngineKind::LlamaServerRpc
+    )
+}
+
 fn resolve_active_kv_worker(
     st: &DaemonState,
     requested_worker_id: Option<&str>,
@@ -79,13 +119,16 @@ fn resolve_active_kv_worker(
     let mut sup = st.supervisor.lock().ok()?;
     let workers = sup.list_workers();
     if let Some(wid) = requested_worker_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(w) = workers.iter().find(|w| w.worker_id == wid && w.ready) {
+        if let Some(w) = workers
+            .iter()
+            .find(|w| w.worker_id == wid && w.ready && supports_llama_slot_save_restore(w.engine))
+        {
             return Some((w.worker_id.clone(), w.port, w.served_model_alias.clone()));
         }
     }
     workers
         .into_iter()
-        .find(|w| w.ready && w.engine == crate::process_supervisor::RealEngineKind::LlamaServer)
+        .find(|w| w.ready && supports_llama_slot_save_restore(w.engine))
         .map(|w| (w.worker_id, w.port, w.served_model_alias))
 }
 
@@ -113,59 +156,32 @@ pub(crate) async fn kv_sessions_list_handler(State(_st): State<DaemonState>) -> 
     }))
 }
 
-/// `POST /v1/rustmesh/kv-sessions/save`: Snapshots a live `llama-server` slot's KV state and
-/// stores it losslessly compressed (`ByteShuffle + ZipNN + LZ4`) to NVMe.
-pub(crate) async fn kv_sessions_save_handler(
-    State(st): State<DaemonState>,
-    Json(payload): Json<Value>,
-) -> Json<Value> {
-    let sid_raw = payload
-        .get("session_id")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let session_id = match sanitize_session_id(sid_raw) {
-        Ok(s) => s,
-        Err(e) => return Json(json!({ "ok": false, "error": e })),
-    };
-    let slot_id = payload
-        .get("slot_id")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        .min(64) as u32;
-    let worker_hint = payload.get("worker_id").and_then(Value::as_str);
-    let Some((worker_id, port, model_alias)) = resolve_active_kv_worker(&st, worker_hint) else {
-        return Json(json!({
-            "ok": false,
-            "error": "No ready managed llama-server worker running to snapshot KV slot state from.",
-        }));
-    };
-
+/// Reusable async KV slot snapshot helper shared by `/v1/rustmesh/kv-sessions/save` and
+/// automatic cluster-wide model hot-swap eviction (`F1`).
+pub(crate) async fn save_kv_session_for_worker(
+    st: &DaemonState,
+    raw_session_id: &str,
+    slot_id: u32,
+    worker_id: &str,
+    port: u16,
+    model_alias: &str,
+) -> Result<PersistedKvSessionMeta, String> {
+    let session_id = sanitize_session_id(raw_session_id)?;
     let t0 = Instant::now();
     let raw_bin_name = format!("{session_id}.raw.bin");
     let save_url = format!("http://127.0.0.1:{port}/slots/{slot_id}?action=save");
-    let resp = match st
+    let resp = st
         .http_client
         .post(&save_url)
         .timeout(Duration::from_secs(30))
         .json(&json!({ "filename": raw_bin_name }))
         .send()
         .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            return Json(json!({
-                "ok": false,
-                "error": format!("Failed contacting worker '{worker_id}' slot save API: {e}"),
-            }));
-        }
-    };
+        .map_err(|e| format!("Failed contacting worker '{worker_id}' slot save API: {e}"))?;
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
         let txt = resp.text().await.unwrap_or_default();
-        return Json(json!({
-            "ok": false,
-            "error": format!("Worker slot save failed (HTTP {code}): {}", txt.trim()),
-        }));
+        return Err(format!("Worker slot save failed (HTTP {code}): {}", txt.trim()));
     }
     let save_body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
     let tokens_saved = save_body
@@ -178,9 +194,9 @@ pub(crate) async fn kv_sessions_save_handler(
     let comp_path = root.join(format!("{session_id}.rmkv"));
     let meta_path = root.join(format!("{session_id}.meta"));
     let sid_c = session_id.clone();
-    let model_c = model_alias.clone();
+    let model_c = model_alias.to_string();
 
-    let persist_res = tokio::task::spawn_blocking(move || -> Result<PersistedKvSessionMeta, String> {
+    let meta = tokio::task::spawn_blocking(move || -> Result<PersistedKvSessionMeta, String> {
         let raw_bytes = std::fs::read(&raw_path)
             .map_err(|e| format!("Failed reading saved slot file '{}': {e}", raw_path.display()))?;
         let raw_len = raw_bytes.len() as u64;
@@ -232,61 +248,24 @@ pub(crate) async fn kv_sessions_save_handler(
             .map_err(|e| format!("Failed writing KV session metadata: {e}"))?;
         Ok(meta)
     })
-    .await;
+    .await
+    .map_err(|e| format!("KV save task failed: {e}"))??;
 
-    match persist_res {
-        Ok(Ok(meta)) => {
-            crate::routes_diagnostics::invalidate_horizon_kv_status_cache();
-            let _ = st.ws_notify.send(());
-            let msg = format!(
-                "Saved KV session '{}' ({} tokens, {:.2} MiB -> {:.2} MiB, {:.2}x via {}) in {:.1} ms.",
-                meta.session_id,
-                meta.tokens_saved,
-                meta.raw_bytes as f64 / 1_048_576.0,
-                meta.compressed_bytes as f64 / 1_048_576.0,
-                meta.compression_ratio_x,
-                meta.encoding,
-                meta.save_ms
-            );
-            Json(json!({
-                "ok": true,
-                "worker_id": worker_id,
-                "session": meta,
-                "message": msg,
-            }))
-        }
-        Ok(Err(e)) => Json(json!({ "ok": false, "error": e })),
-        Err(e) => Json(json!({ "ok": false, "error": format!("KV save task failed: {e}") })),
-    }
+    crate::routes_diagnostics::invalidate_horizon_kv_status_cache();
+    crate::ws_stream::invalidate_ws_slow_section_cache(&st.mesh_hub.identity.node_id);
+    let _ = st.ws_notify.send(());
+    Ok(meta)
 }
 
-/// `POST /v1/rustmesh/kv-sessions/restore`: Decompresses a saved KV session from NVMe and
-/// restores it directly into an active `llama-server` slot (`<40 ms` warm resume).
-pub(crate) async fn kv_sessions_restore_handler(
-    State(st): State<DaemonState>,
-    Json(payload): Json<Value>,
-) -> Json<Value> {
-    let sid_raw = payload
-        .get("session_id")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let session_id = match sanitize_session_id(sid_raw) {
-        Ok(s) => s,
-        Err(e) => return Json(json!({ "ok": false, "error": e })),
-    };
-    let slot_id = payload
-        .get("slot_id")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        .min(64) as u32;
-    let worker_hint = payload.get("worker_id").and_then(Value::as_str);
-    let Some((worker_id, port, _model_alias)) = resolve_active_kv_worker(&st, worker_hint) else {
-        return Json(json!({
-            "ok": false,
-            "error": "No ready managed llama-server worker running to restore KV session into.",
-        }));
-    };
-
+/// Reusable async KV slot cold-resume helper shared by `/v1/rustmesh/kv-sessions/restore` and
+/// automatic post-hot-swap slot restoration (`F1`).
+pub(crate) async fn restore_kv_session_for_worker(
+    st: &DaemonState,
+    raw_session_id: &str,
+    slot_id: u32,
+    port: u16,
+) -> Result<(String, u64, usize, f64), String> {
+    let session_id = sanitize_session_id(raw_session_id)?;
     let t0 = Instant::now();
     let root = kv_slots_root_dir();
     let comp_path = root.join(format!("{session_id}.rmkv"));
@@ -294,7 +273,7 @@ pub(crate) async fn kv_sessions_restore_handler(
     let raw_path = root.join(&raw_bin_name);
     let raw_path_c = raw_path.clone();
 
-    let decomp_res = tokio::task::spawn_blocking(move || -> Result<usize, String> {
+    let restored_bytes = tokio::task::spawn_blocking(move || -> Result<usize, String> {
         let wire = std::fs::read(&comp_path)
             .map_err(|e| format!("KV session archive '{}' not found: {e}", comp_path.display()))?;
         if wire.len() < 8 || &wire[0..2] != b"RM" {
@@ -325,13 +304,8 @@ pub(crate) async fn kv_sessions_restore_handler(
             .map_err(|e| format!("Failed writing restored KV slot file: {e}"))?;
         Ok(plain.len())
     })
-    .await;
-
-    let restored_bytes = match decomp_res {
-        Ok(Ok(n)) => n,
-        Ok(Err(e)) => return Json(json!({ "ok": false, "error": e })),
-        Err(e) => return Json(json!({ "ok": false, "error": format!("Decompress task failed: {e}") })),
-    };
+    .await
+    .map_err(|e| format!("Decompress task failed: {e}"))??;
 
     let restore_url = format!("http://127.0.0.1:{port}/slots/{slot_id}?action=restore");
     let resp = st
@@ -361,7 +335,97 @@ pub(crate) async fn kv_sessions_restore_handler(
                 }
             })
             .await;
+            crate::ws_stream::invalidate_ws_slow_section_cache(&st.mesh_hub.identity.node_id);
             let _ = st.ws_notify.send(());
+            Ok((session_id, tokens_restored, restored_bytes, resume_ms))
+        }
+        Ok(r) => {
+            let code = r.status().as_u16();
+            let txt = r.text().await.unwrap_or_default();
+            Err(format!("Worker slot restore failed (HTTP {code}): {}", txt.trim()))
+        }
+        Err(e) => Err(format!("Failed contacting worker slot restore API: {e}")),
+    }
+}
+
+/// `POST /v1/rustmesh/kv-sessions/save`: Snapshots a live `llama-server` slot's KV state and
+/// stores it losslessly compressed (`ByteShuffle + ZipNN + LZ4`) to NVMe.
+pub(crate) async fn kv_sessions_save_handler(
+    State(st): State<DaemonState>,
+    Json(payload): Json<Value>,
+) -> Json<Value> {
+    let sid_raw = payload
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let slot_id = payload
+        .get("slot_id")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(64) as u32;
+    let worker_hint = payload.get("worker_id").and_then(Value::as_str);
+    let Some((worker_id, port, model_alias)) = resolve_active_kv_worker(&st, worker_hint) else {
+        return Json(json!({
+            "ok": false,
+            "error": "No ready managed llama-server worker running to snapshot KV slot state from.",
+        }));
+    };
+    let effective_sid = if sid_raw.trim().is_empty() {
+        autoswap_session_id_for_model(&model_alias)
+    } else {
+        sid_raw.trim().to_string()
+    };
+
+    match save_kv_session_for_worker(&st, &effective_sid, slot_id, &worker_id, port, &model_alias)
+        .await
+    {
+        Ok(meta) => {
+            let msg = format!(
+                "Saved KV session '{}' ({} tokens, {:.2} MiB -> {:.2} MiB, {:.2}x via {}) in {:.1} ms.",
+                meta.session_id,
+                meta.tokens_saved,
+                meta.raw_bytes as f64 / 1_048_576.0,
+                meta.compressed_bytes as f64 / 1_048_576.0,
+                meta.compression_ratio_x,
+                meta.encoding,
+                meta.save_ms
+            );
+            Json(json!({
+                "ok": true,
+                "worker_id": worker_id,
+                "session": meta,
+                "message": msg,
+            }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+/// `POST /v1/rustmesh/kv-sessions/restore`: Decompresses a saved KV session from NVMe and
+/// restores it directly into an active `llama-server` slot (`<40 ms` warm resume).
+pub(crate) async fn kv_sessions_restore_handler(
+    State(st): State<DaemonState>,
+    Json(payload): Json<Value>,
+) -> Json<Value> {
+    let sid_raw = payload
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let slot_id = payload
+        .get("slot_id")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(64) as u32;
+    let worker_hint = payload.get("worker_id").and_then(Value::as_str);
+    let Some((worker_id, port, _model_alias)) = resolve_active_kv_worker(&st, worker_hint) else {
+        return Json(json!({
+            "ok": false,
+            "error": "No ready managed llama-server worker running to restore KV session into.",
+        }));
+    };
+
+    match restore_kv_session_for_worker(&st, sid_raw, slot_id, port).await {
+        Ok((session_id, tokens_restored, restored_bytes, resume_ms)) => {
             let msg = format!(
                 "Cold-resumed KV session '{session_id}' ({tokens_restored} tokens, {:.2} MiB) into slot {slot_id} in {resume_ms:.1} ms.",
                 restored_bytes as f64 / 1_048_576.0
@@ -377,22 +441,11 @@ pub(crate) async fn kv_sessions_restore_handler(
                 "message": msg,
             }))
         }
-        Ok(r) => {
-            let code = r.status().as_u16();
-            let txt = r.text().await.unwrap_or_default();
-            Json(json!({
-                "ok": false,
-                "error": format!("Worker slot restore failed (HTTP {code}): {}", txt.trim()),
-            }))
-        }
-        Err(e) => Json(json!({
-            "ok": false,
-            "error": format!("Failed contacting worker slot restore API: {e}"),
-        })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
     }
 }
 
-/// `POST /v1/rustmesh/kv-sessions/delete`: Instantly removes a saved KV session (detached unlink).
+/// `POST /v1/rustmesh/kv-sessions/delete`: Instantly removes a saved KV session off the async hot path.
 pub(crate) async fn kv_sessions_delete_handler(
     State(st): State<DaemonState>,
     Json(payload): Json<Value>,
@@ -405,25 +458,27 @@ pub(crate) async fn kv_sessions_delete_handler(
         Ok(s) => s,
         Err(e) => return Json(json!({ "ok": false, "error": e })),
     };
-    let root = kv_slots_root_dir();
-    let comp_path = root.join(format!("{session_id}.rmkv"));
-    let meta_path = root.join(format!("{session_id}.meta"));
-    let existed = comp_path.is_file() || meta_path.is_file();
-    let _ = std::fs::remove_file(&meta_path);
-    if comp_path.is_file() {
-        // Rename instantly out of listing, then unlink off the HTTP hot path (<2 ms HTTP 200!).
-        let tomb = root.join(format!(".deleting_{session_id}_{}.rmkv", now_epoch_s()));
-        if std::fs::rename(&comp_path, &tomb).is_ok() {
-            tokio::task::spawn_blocking(move || {
+    let sid_c = session_id.clone();
+    let existed = tokio::task::spawn_blocking(move || {
+        let root = kv_slots_root_dir();
+        let comp_path = root.join(format!("{sid_c}.rmkv"));
+        let meta_path = root.join(format!("{sid_c}.meta"));
+        let existed = comp_path.is_file() || meta_path.is_file();
+        let _ = std::fs::remove_file(&meta_path);
+        if comp_path.is_file() {
+            let tomb = root.join(format!(".deleting_{sid_c}_{}.rmkv", now_epoch_s()));
+            if std::fs::rename(&comp_path, &tomb).is_ok() {
                 let _ = std::fs::remove_file(&tomb);
-            });
-        } else {
-            tokio::task::spawn_blocking(move || {
+            } else {
                 let _ = std::fs::remove_file(&comp_path);
-            });
+            }
         }
-    }
+        existed
+    })
+    .await
+    .unwrap_or(false);
     crate::routes_diagnostics::invalidate_horizon_kv_status_cache();
+    crate::ws_stream::invalidate_ws_slow_section_cache(&st.mesh_hub.identity.node_id);
     let _ = st.ws_notify.send(());
     Json(json!({
         "ok": true,
@@ -435,4 +490,37 @@ pub(crate) async fn kv_sessions_delete_handler(
             format!("Saved KV session '{session_id}' was already removed.")
         },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autoswap_session_id_is_deterministic_valid_and_distinct() {
+        let a1 = autoswap_session_id_for_model("SampleModel-26B-IQ4_XS.gguf");
+        let a2 = autoswap_session_id_for_model("samplemodel-26b-iq4_xs.gguf");
+        assert_eq!(a1, a2, "case-only alias variation must share one autoswap slot");
+        assert!(a1.starts_with("autoswap-"));
+        assert!(a1.len() <= 64);
+        assert!(sanitize_session_id(&a1).is_ok());
+
+        let b = autoswap_session_id_for_model("SampleModel-35B-Q4_K_M.gguf");
+        assert_ne!(a1, b);
+        assert!(sanitize_session_id(&b).is_ok());
+
+        let fallback = autoswap_session_id_for_model("///");
+        assert!(fallback.starts_with("autoswap-"));
+        assert!(sanitize_session_id(&fallback).is_ok());
+    }
+
+    #[test]
+    fn sanitize_session_id_rejects_traversal_and_blank_inputs() {
+        assert!(sanitize_session_id("").is_err());
+        assert!(sanitize_session_id("   ").is_err());
+        assert!(sanitize_session_id("../etc/passwd").is_err());
+        assert!(sanitize_session_id("foo/bar").is_err());
+        assert!(sanitize_session_id("foo\\bar").is_err());
+        assert!(sanitize_session_id("ok_session-1.2").is_ok());
+    }
 }

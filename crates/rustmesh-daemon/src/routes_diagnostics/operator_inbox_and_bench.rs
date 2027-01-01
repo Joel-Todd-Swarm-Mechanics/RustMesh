@@ -48,23 +48,28 @@ pub(crate) async fn operator_notification_resolve_handler(
                         p.hub_yield_active = true;
                         p.hub_auto_yielded_by_operator = false;
                     }
-                    let drained: Vec<String> = if let Ok(mut sup) = st.supervisor.lock() {
-                        let ids: Vec<String> = sup
-                            .list_workers()
-                            .into_iter()
-                            .filter(|w| w.uses_local_hub_gpu)
-                            .map(|w| w.worker_id)
-                            .collect();
-                        let mut stopped = Vec::new();
-                        for wid in ids {
-                            if sup.stop_worker(&wid).is_ok() {
-                                stopped.push(wid);
+                    let sup_arc = Arc::clone(&st.supervisor);
+                    let drained: Vec<String> = tokio::task::spawn_blocking(move || {
+                        if let Ok(mut sup) = sup_arc.lock() {
+                            let ids: Vec<String> = sup
+                                .list_workers()
+                                .into_iter()
+                                .filter(|w| w.uses_local_hub_gpu)
+                                .map(|w| w.worker_id)
+                                .collect();
+                            let mut stopped = Vec::new();
+                            for wid in ids {
+                                if sup.stop_worker(&wid).is_ok() {
+                                    stopped.push(wid);
+                                }
                             }
+                            stopped
+                        } else {
+                            Vec::new()
                         }
-                        stopped
-                    } else {
-                        Vec::new()
-                    };
+                    })
+                    .await
+                    .unwrap_or_default();
                     if let Ok(mut eng) = st.engine.lock() {
                         for wid in &drained {
                             eng.worker_supervisor.remove_worker(wid);

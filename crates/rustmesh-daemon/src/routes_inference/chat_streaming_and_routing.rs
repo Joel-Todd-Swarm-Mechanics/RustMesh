@@ -560,6 +560,19 @@ pub(super) fn stream_sse_chat_response(
                         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+/// Computes a bounded continuation token budget for swallowed-thinking rescue turns so small
+/// caller budgets (e.g. `max_tokens: 48`) never balloon to `512` tokens and abort mid-RPC.
+pub(crate) fn compute_thinking_rescue_max_tokens(payload: &Value) -> u64 {
+    let requested = payload
+        .get("max_completion_tokens")
+        .or_else(|| payload.get("max_tokens"))
+        .and_then(Value::as_u64);
+    match requested {
+        Some(n) if n > 0 => n.saturating_mul(2).clamp(64, 256),
+        _ => 256,
+    }
+}
+
 pub(super) async fn rescue_swallowed_thinking_response_if_needed(
     st: &DaemonState,
     attempt_url: &str,
@@ -639,12 +652,13 @@ pub(super) async fn rescue_swallowed_thinking_response_if_needed(
     if sanitized.was_swallowed_empty || sanitized.had_thinking_markup {
         let mut final_text = sanitized.content.clone();
         if sanitized.needs_continuation_retry && !recovery_timeout.is_zero() {
+            let rescue_budget = compute_thinking_rescue_max_tokens(payload);
             let mut cont_payload = payload.clone();
             if let Some(obj) = cont_payload.as_object_mut() {
                 if obj.contains_key("max_completion_tokens") && !obj.contains_key("max_tokens") {
-                    obj.insert("max_completion_tokens".into(), json!(512));
+                    obj.insert("max_completion_tokens".into(), json!(rescue_budget));
                 } else {
-                    obj.insert("max_tokens".into(), json!(512));
+                    obj.insert("max_tokens".into(), json!(rescue_budget));
                 }
                 obj.insert("reasoning_effort".into(), json!("none"));
                 obj.insert("chat_template_kwargs".into(), json!({ "enable_thinking": false }));
@@ -706,4 +720,22 @@ pub(super) async fn rescue_swallowed_thinking_response_if_needed(
         }
     }
     thinking_rescue_tag
+}
+
+#[cfg(test)]
+mod thinking_rescue_budget_tests {
+    use super::compute_thinking_rescue_max_tokens;
+    use serde_json::json;
+
+    #[test]
+    fn thinking_rescue_max_tokens_stays_bounded_by_caller_budget() {
+        assert_eq!(compute_thinking_rescue_max_tokens(&json!({ "max_tokens": 48 })), 96);
+        assert_eq!(compute_thinking_rescue_max_tokens(&json!({ "max_tokens": 16 })), 64);
+        assert_eq!(compute_thinking_rescue_max_tokens(&json!({ "max_tokens": 512 })), 256);
+        assert_eq!(
+            compute_thinking_rescue_max_tokens(&json!({ "max_completion_tokens": 80 })),
+            160
+        );
+        assert_eq!(compute_thinking_rescue_max_tokens(&json!({})), 256);
+    }
 }

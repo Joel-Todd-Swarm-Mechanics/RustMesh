@@ -159,7 +159,15 @@ pub(crate) fn quic_transport_profile(wan_or_tailscale: bool) -> QuicTransportPro
     }
 }
 
-/// Adaptive QUIC BBR transport configuration (v1.3.0):
+/// Maximum ACK-eliciting packets a peer may defer before sending an immediate QUIC ACK.
+///
+/// MUST remain strictly below `min_cwnd` (`4` packets) - RFC 9000 uses `1` (ACK every 2
+/// packets). Setting `>= 4` (`5` packets) deadlocks against a `4`-packet congestion window
+/// (`ProbeRtt` / loss recovery) so every burst stalls for the OS delayed-ACK timer tick
+/// (`~15.6 ms` on Windows -> `~372 KB/s` collapse over 1 GbE!).
+pub const QUIC_SAFE_ACK_ELICITING_THRESHOLD: u32 = 1;
+
+/// Adaptive QUIC CUBIC transport configuration:
 /// - `wan_or_tailscale == true` (Tailscale WireGuard MTU 1280 / remote WAN): starts at RFC 9000
 ///   1200-byte initial MTU with automatic PMTUD (preventing WireGuard fragmentation blackholes),
 ///   35ms initial RTT, 300s idle timeout, 3s keepalives, and 64/128 MiB BDP windows.
@@ -175,19 +183,19 @@ pub fn configure_quic_transport(wan_or_tailscale: bool) -> Result<quinn::Transpo
             .map_err(|e| format!("idle timeout error: {e}"))?,
     ));
     transport.keep_alive_interval(Some(Duration::from_secs(profile.keep_alive_interval_secs)));
-    let mut bbr = quinn::congestion::BbrConfig::default();
-    // Start at 64 KiB CWND (5.3x Quinn's 12 KiB default) so LAN/WAN RPC splits ramp rapidly
-    // without overflowing 1 GbE Direct-Ethernet NIC RX rings (~46 KiB BDP at 0.37ms RTT).
-    bbr.initial_window(64 * 1024);
-    // BBR congestion control handles LAN/Cat5e/Wi-Fi/Tailscale bursts far better than Cubic.
-    transport.congestion_controller_factory(Arc::new(bbr));
+    // RFC 9438 CUBIC with 64 KiB initial window: avoids experimental Quinn BBR's periodic
+    // 200 ms `ProbeRtt` 4-packet drops and asymmetric `bw_estimation` collapse on RPC return
+    // paths (`Peer -> Hub` activations after 40s `Hub -> Peer` weight uploads), while ramping
+    // immediately to full 1 GbE / Wi-Fi / Tailscale line rate without overflowing NIC RX rings.
+    let mut cubic = quinn::congestion::CubicConfig::default();
+    cubic.initial_window(64 * 1024);
+    transport.congestion_controller_factory(Arc::new(cubic));
     let mut ack_freq = quinn::AckFrequencyConfig::default();
-    // Coalesce ACKs every 5 packets during bulk multi-GB tensor uploads (cutting reverse ACK load
-    // by 2.5x vs default 2-packet cadence) while capping max_ack_delay at 2ms LAN / 5ms WAN so
-    // tiny decode activations are still acknowledged sub-2ms.
+    // ACK every 2 packets (`threshold = 1`, strictly < 4-packet min_cwnd) with 1ms LAN / 2ms WAN
+    // max_ack_delay so sub-millisecond RPC decode & prefill bursts never hit Windows 15.6ms timer ticks.
     ack_freq
-        .ack_eliciting_threshold(quinn::VarInt::from_u32(4))
-        .max_ack_delay(Some(Duration::from_millis(if wan_or_tailscale { 5 } else { 2 })))
+        .ack_eliciting_threshold(quinn::VarInt::from_u32(QUIC_SAFE_ACK_ELICITING_THRESHOLD))
+        .max_ack_delay(Some(Duration::from_millis(if wan_or_tailscale { 2 } else { 1 })))
         .reordering_threshold(quinn::VarInt::from_u32(2));
     transport.ack_frequency_config(Some(ack_freq));
     let mut mtu_disc = quinn::MtuDiscoveryConfig::default();

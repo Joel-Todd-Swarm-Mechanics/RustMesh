@@ -28,6 +28,25 @@ pub(crate) fn should_enable_kv_unified(parallel: u32, probed_build: Option<u64>)
     parallel >= 1 && probed_build.unwrap_or(13_525) >= 13_435
 }
 
+/// Enables full-size Sliding Window Attention KV cache (`--swa-full`) on `llama.cpp >= b13435`
+/// so hybrid SWA models retain full prefix checkpoints across multi-turn coding sessions and
+/// cluster hot-swaps instead of forcing redundant prompt reprocessing.
+///
+/// Automatically guards against VRAM explosions on ultra-long contexts (`ctx > 32,768` or
+/// `--no-kv-offload`): expanding 25+ SWA layers from a ~1.5K window to 131K–262K inflates KV
+/// buffers by 40x–170x and can exhaust a 24 GiB GPU. Explicit caller overrides (`Some(true)` /
+/// `Some(false)`) are always honoured.
+pub(crate) fn should_enable_swa_full(
+    probed_build: Option<u64>,
+    swa_full_override: Option<bool>,
+    ctx_tokens: u32,
+    no_kv_offload: bool,
+) -> bool {
+    swa_full_override.unwrap_or_else(|| {
+        probed_build.unwrap_or(13_525) >= 13_435 && !no_kv_offload && ctx_tokens <= 32_768
+    })
+}
+
 /// Filters `--spec-type` tokens when NO `--model-draft` (`ctx_other`) is paired.
 /// Permits strictly model-free n-gram speculative drafters and rejects all `draft-*` modes
 /// (`draft-dflash`, `draft-dflash2`, `draft-dspark`, `draft-eagle3`, `draft-mtp`, `draft-simple`)
@@ -114,6 +133,19 @@ fn kv_unified_and_model_free_spec_token_guards() {
     assert!(should_enable_kv_unified(1, None));
     assert!(!should_enable_kv_unified(4, Some(13_360)));
     assert!(!should_enable_kv_unified(0, Some(13_563)));
+
+    // Full-size SWA KV retention (--swa-full) auto-enables on b13435+ for bounded contexts
+    // (<= 32K, GPU-resident KV) so 131K-262K hybrid SWA workers never explode VRAM, while
+    // always honouring explicit caller overrides.
+    assert!(should_enable_swa_full(Some(13_435), None, 8_192, false));
+    assert!(should_enable_swa_full(Some(13_721), None, 32_768, false));
+    assert!(should_enable_swa_full(None, None, 16_384, false));
+    assert!(!should_enable_swa_full(Some(13_721), None, 65_536, false));
+    assert!(!should_enable_swa_full(Some(13_721), None, 262_144, false));
+    assert!(!should_enable_swa_full(Some(13_721), None, 16_384, true));
+    assert!(!should_enable_swa_full(Some(13_360), None, 8_192, false));
+    assert!(!should_enable_swa_full(Some(13_721), Some(false), 8_192, false));
+    assert!(should_enable_swa_full(Some(13_360), Some(true), 262_144, false));
 
     // Without --model-draft (ctx_other), draft-* spec modes MUST be stripped while n-gram modes pass
     assert!(filter_model_free_spec_tokens("draft-dflash").is_empty());
@@ -428,7 +460,15 @@ impl RealProcessSupervisor {
             })?;
             return Ok(p);
         }
-        for port in 11440u16..11540u16 {
+        // Round-robin across `11440..11540` instead of always picking `11440` first so newly
+        // spawned workers never immediately collide with stale HTTP/1.1 keep-alive sockets left
+        // behind by a recently stopped worker on the same loopback port.
+        static NEXT_PORT_OFFSET: std::sync::atomic::AtomicU16 =
+            std::sync::atomic::AtomicU16::new(0);
+        const PORT_SPAN: u16 = 100;
+        let start = NEXT_PORT_OFFSET.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % PORT_SPAN;
+        for step in 0..PORT_SPAN {
+            let port = 11440u16 + ((start + step) % PORT_SPAN);
             if self.workers.values().any(|w| w.port == port)
                 || self.reserved_spawns.values().any(|slot| slot.port == port)
             {
@@ -600,6 +640,12 @@ impl RealProcessSupervisor {
                 let probed_build =
                     rustmesh_core::probe_llama_binary_version(Path::new(&bin)).build_number;
                 let use_kv_unified = should_enable_kv_unified(parallel, probed_build);
+                let use_swa_full = should_enable_swa_full(
+                    probed_build,
+                    req.swa_full,
+                    ctx,
+                    req.no_kv_offload == Some(true),
+                );
                 let kv_slots_dir = crate::runtime_dir_path().join("kv_slots");
                 let _ = std::fs::create_dir_all(&kv_slots_dir);
                 let mut args = vec![
@@ -641,6 +687,10 @@ impl RealProcessSupervisor {
                 }
                 if use_kv_unified {
                     args.push("--kv-unified".into());
+                }
+                if use_swa_full {
+                    args.push("--swa-full".into());
+                    applied.push("swa_full_slot_retention=on".into());
                 }
                 applied.push(format!("sarathi_chunked_prefill_ubatch={ubatch}"));
                 applied.push(format!("flash_attn=on,kv_quant={kv}"));
@@ -743,8 +793,10 @@ impl RealProcessSupervisor {
                     args.push(clamped_t.to_string());
                     args.push("--threads-batch".into());
                     args.push(batch_t.to_string());
-                    args.push("--prio".into());
-                    args.push("2".into());
+                    // Never emit `--prio 2` (`HIGH_PRIORITY_CLASS` on Windows / elevated nice):
+                    // `llama-server --prio 2` self-elevates above `rustmesh-daemon` (`AboveNormal`),
+                    // letting 24-thread prefill/model-load bursts preempt Tokio control-plane &
+                    // QUIC encryption timer threads. Keep child workers at `NORMAL_PRIORITY_CLASS`.
                     // Empirical Hybrid P+E Core & QUIC RPC Law:
                     // - Local-only CPU-MoE (`clean_peers.is_empty()`): pinning decode to P-core range
                     //   with `--poll 100` lifts 284B prefill +40.7% (26.7 -> 37.6 tok/s) & peak decode to 24.3 tok/s.

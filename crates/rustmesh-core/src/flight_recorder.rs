@@ -519,7 +519,10 @@ pub fn analyze_offline_telemetry(
                         }
                         if f.get("tunnel_error")
                             .and_then(Value::as_str)
-                            .is_some_and(|s| !s.is_empty())
+                            .is_some_and(|s| {
+                                let t = s.trim();
+                                !t.is_empty() && t != "peer_gpu_reserved_for_idle_model"
+                            })
                         {
                             acc.tunnel_errors += 1;
                         }
@@ -557,10 +560,13 @@ pub fn analyze_offline_telemetry(
                         }
                     }
                     ("supervisor", "worker_spawn_failed") | ("peer_node", "remote_serve_failed") => {
-                        spawns_total += 1;
-                        spawns_failed += 1;
-                        if f.get("early_exit").and_then(Value::as_bool).unwrap_or(false) {
-                            early_exits += 1;
+                        let err_txt = f.get("error").and_then(Value::as_str).unwrap_or("");
+                        if !err_txt.contains("stopped_by_operator_or_yield") {
+                            spawns_total += 1;
+                            spawns_failed += 1;
+                            if f.get("early_exit").and_then(Value::as_bool).unwrap_or(false) {
+                                early_exits += 1;
+                            }
                         }
                     }
                     ("hardware", "hub_sample") => {
@@ -956,6 +962,18 @@ impl OfflineTelemetryReport {
 mod tests {
     use super::*;
 
+    fn wait_for_jsonl_lines(path: &Path, expected_lines: usize) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if let Ok(raw) = fs::read_to_string(path) {
+                if raw.lines().filter(|l| !l.trim().is_empty()).count() >= expected_lines {
+                    return;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn offline_analyser_ingests_jsonl_text_and_stderr_and_ranks_weaknesses() {
         let dir = std::env::temp_dir().join(format!(
@@ -999,7 +1017,7 @@ mod tests {
             json!({ "node_id": "peer-a", "reason": "heartbeat timed out" }),
         );
         drop(rec);
-        std::thread::sleep(std::time::Duration::from_millis(80));
+        wait_for_jsonl_lines(&tel_dir.join("hub-flight-recorder.jsonl"), 4);
 
         fs::write(
             wlog_dir.join("rustmesh_worker_test.stderr.log"),
@@ -1048,7 +1066,7 @@ mod tests {
             json!({ "model": "clean-model", "ok": true, "decode_tok_s": 140.0, "wall_ms": 400.0 }),
         );
         drop(rec);
-        std::thread::sleep(std::time::Duration::from_millis(80));
+        wait_for_jsonl_lines(&tel_dir.join("hub-flight-recorder.jsonl"), 1);
 
         // Put a fake archived export bundle with a critical lag event inside `exports/`
         let old_rec = FlightRecorder::open(
@@ -1057,7 +1075,7 @@ mod tests {
         );
         old_rec.record("runtime", "event_loop_lag", "error", json!({ "lag_ms": 9999 }));
         drop(old_rec);
-        std::thread::sleep(std::time::Duration::from_millis(80));
+        wait_for_jsonl_lines(&export_peer_dir.join("node-flight-recorder.jsonl"), 1);
 
         // Put an untimestamped historical daemon log with pre-fix errors
         fs::write(
@@ -1079,6 +1097,99 @@ mod tests {
         assert_eq!(report.legacy_text_log_summary["event_loop_wedges_legacy"], 1);
         assert_eq!(report.legacy_text_log_summary["slow_http_lines_legacy"], 1);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn intentional_idle_model_reservation_is_not_counted_as_tunnel_error() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustmesh_flight_idle_res_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let tel_dir = dir.join("runtime").join("telemetry");
+        fs::create_dir_all(&tel_dir).unwrap();
+
+        let rec = FlightRecorder::open(tel_dir.join("hub-flight-recorder.jsonl"), "hub");
+        rec.record(
+            "quic_mesh",
+            "peer_sample",
+            "info",
+            json!({
+                "node_id": "peer-reserved",
+                "rtt_ms": 0.5,
+                "quic_lost_packets": 0,
+                "quic_congestion_events": 0,
+                "tunnel_error": "peer_gpu_reserved_for_idle_model"
+            }),
+        );
+        rec.record(
+            "quic_mesh",
+            "peer_sample",
+            "warn",
+            json!({
+                "node_id": "peer-real-err",
+                "rtt_ms": 0.5,
+                "quic_lost_packets": 0,
+                "quic_congestion_events": 0,
+                "tunnel_error": "local_rpc_connect_failed"
+            }),
+        );
+        drop(rec);
+        wait_for_jsonl_lines(&tel_dir.join("hub-flight-recorder.jsonl"), 2);
+
+        let report = analyze_offline_telemetry(std::slice::from_ref(&dir), Some(1));
+        let reserved = report
+            .per_peer_stats
+            .iter()
+            .find(|p| p.node_id == "peer-reserved")
+            .expect("peer-reserved row missing");
+        let real_err = report
+            .per_peer_stats
+            .iter()
+            .find(|p| p.node_id == "peer-real-err")
+            .expect("peer-real-err row missing");
+        assert_eq!(reserved.tunnel_errors, 0);
+        assert_eq!(real_err.tunnel_errors, 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn intentional_spawn_cancel_is_not_counted_as_worker_crash() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustmesh_fr_cancel_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let tel_dir = dir.join("runtime").join("telemetry");
+        fs::create_dir_all(&tel_dir).unwrap();
+
+        let rec = FlightRecorder::open(tel_dir.join("hub-flight-recorder.jsonl"), "hub");
+        rec.record(
+            "supervisor",
+            "worker_spawn_failed",
+            "error",
+            json!({
+                "worker_id": "w-cancelled",
+                "error": "Worker exited before becoming ready. stderr tail: stopped_by_operator_or_yield",
+                "early_exit": false
+            }),
+        );
+        drop(rec);
+        wait_for_jsonl_lines(&tel_dir.join("hub-flight-recorder.jsonl"), 1);
+
+        let report = analyze_offline_telemetry(std::slice::from_ref(&dir), Some(1));
+        assert_eq!(report.supervisor_summary["spawns_failed"], 0);
+        assert!(
+            !report
+                .weaknesses
+                .iter()
+                .any(|w| w.category == "worker_stability"),
+            "intentional operator/yield cancellations must not emit CRITICAL worker_stability"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

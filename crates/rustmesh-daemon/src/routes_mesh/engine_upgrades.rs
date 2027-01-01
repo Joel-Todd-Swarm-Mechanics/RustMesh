@@ -103,7 +103,7 @@ pub(crate) async fn workers_metrics_refresh_handler(State(st): State<DaemonState
         .buffer_unordered(8);
     futures_util::pin_mut!(samples);
     while let Some(sample) = samples.next().await {
-        if let Some((wid, port, snap)) = sample {
+        if let process_supervisor::ScrapeOutcome::Updated(wid, port, snap) = sample {
             updated.push(json!({ "worker_id": wid, "port": port, "metrics": snap }));
             let _ = st.ws_notify.send(());
         }

@@ -460,7 +460,13 @@ impl RealProcessSupervisor {
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            // Explicitly pin child inference workers to NORMAL_PRIORITY_CLASS (`0x20`) alongside
+            // CREATE_NO_WINDOW (`0x0800_0000`) so they NEVER inherit `rustmesh-daemon`'s
+            // ABOVE_NORMAL_PRIORITY_CLASS and preempt Tokio control-plane / QUIC timer threads
+            // during multi-threaded model load or prompt-eval bursts.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
+            cmd.creation_flags(CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS);
         }
         #[cfg(unix)]
         {
@@ -787,8 +793,8 @@ impl RealProcessSupervisor {
                 .map(|p| read_file_tail_utf8(p, 8_192, 1_200))
                 .unwrap_or_default();
             (alive, tail)
-        } else if let Some(tail) = self.last_exited_stderr.get(worker_id) {
-            (false, tail.clone())
+        } else if let Some(tail) = self.last_exited_stderr_for(worker_id) {
+            (false, tail.to_string())
         } else {
             (false, "worker_not_found".to_string())
         }
@@ -824,6 +830,63 @@ impl RealProcessSupervisor {
                 w.resolved_model = trimmed.to_string();
             }
         }
+    }
+
+    /// Updates a live worker's pin (`keep_warm`) and idle TTL policy without restarting it.
+    /// Pinned workers are protected from both idle reaping and automatic cluster hot-swap eviction.
+    pub fn set_worker_pin(
+        &mut self,
+        worker_id: &str,
+        keep_warm: bool,
+        idle_ttl_secs: Option<u64>,
+    ) -> Result<ManagedWorkerSummary, String> {
+        self.reap_exited();
+        let w = self
+            .workers
+            .get_mut(worker_id)
+            .ok_or_else(|| format!("No managed OS worker with id '{worker_id}'."))?;
+        w.keep_warm = keep_warm;
+        w.idle_ttl_secs = if keep_warm {
+            0
+        } else {
+            idle_ttl_secs.unwrap_or(300).clamp(30, 86_400)
+        };
+        w.last_activity = Instant::now();
+        let alive = match w.child.as_mut() {
+            Some(c) => matches!(c.try_wait(), Ok(None)),
+            None => true,
+        };
+        Ok(worker_summary(w, alive))
+    }
+
+    /// Lists idle, owned local-GPU workers eligible for graceful cluster hot-swap eviction,
+    /// sorted least-recently-used first. Active in-flight workers and external co-tenants are
+    /// NEVER included; pinned (`keep_warm`) workers are excluded unless `include_pinned` is true.
+    pub fn list_swappable_idle_local_workers(
+        &mut self,
+        exclude_alias: &str,
+        include_pinned: bool,
+    ) -> Vec<ManagedWorkerSummary> {
+        self.reap_exited();
+        let exclude_low = exclude_alias.trim().to_ascii_lowercase();
+        let mut eligible: Vec<(&LiveChildWorker, Duration)> = self
+            .workers
+            .values()
+            .filter(|w| {
+                w.child.is_some()
+                    && is_swappable_idle_local_policy_match(w, &exclude_low, include_pinned)
+            })
+            .map(|w| (w, w.last_activity.elapsed()))
+            .collect();
+        // Longest-idle (LRU) first, breaking ties by larger VRAM footprint freed.
+        eligible.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| b.0.estimated_vram_mib.cmp(&a.0.estimated_vram_mib))
+        });
+        eligible
+            .into_iter()
+            .map(|(w, _)| worker_summary(w, true))
+            .collect()
     }
 
     /// Checks whether all matching ready replicas for `requested_model` are KV-saturated (`HTTP 429`).
@@ -1142,18 +1205,33 @@ impl RealProcessSupervisor {
         })
     }
 
+    /// Records the exit/stop reason for `worker_id` in strict FIFO order (capped at 64 entries)
+    /// so alphabetically-early worker IDs (`auto-*`, `sp-managed-1*`) are never prematurely evicted.
+    pub(crate) fn record_exited_stderr(&mut self, worker_id: String, reason: String) {
+        const LAST_EXITED_STDERR_CAP: usize = 64;
+        self.last_exited_stderr.retain(|(k, _)| k != &worker_id);
+        while self.last_exited_stderr.len() >= LAST_EXITED_STDERR_CAP {
+            let _ = self.last_exited_stderr.pop_front();
+        }
+        self.last_exited_stderr.push_back((worker_id, reason));
+    }
+
+    /// Returns the most recently recorded stderr tail or intentional stop reason for `worker_id`.
+    pub fn last_exited_stderr_for(&self, worker_id: &str) -> Option<&str> {
+        self.last_exited_stderr
+            .iter()
+            .rev()
+            .find(|(k, _)| k == worker_id)
+            .map(|(_, v)| v.as_str())
+    }
+
     /// Cleanly terminates a managed OS worker by ID without holding the supervisor lock during OS wait.
     pub fn stop_worker(&mut self, worker_id: &str) -> Result<ManagedWorkerSummary, String> {
         let mut w = self
             .workers
             .remove(worker_id)
             .ok_or_else(|| format!("No managed OS worker with id '{worker_id}'."))?;
-        if self.last_exited_stderr.len() >= 16 {
-            if let Some(first_k) = self.last_exited_stderr.keys().next().cloned() {
-                self.last_exited_stderr.remove(&first_k);
-            }
-        }
-        self.last_exited_stderr.insert(
+        self.record_exited_stderr(
             worker_id.to_string(),
             "stopped_by_operator_or_yield".to_string(),
         );
@@ -1183,6 +1261,12 @@ impl RealProcessSupervisor {
     pub fn recently_stopped_local_worker_within(&self, window: Duration) -> bool {
         self.last_local_stop_at
             .is_some_and(|t| t.elapsed() < window)
+    }
+
+    /// True when `worker_id` was intentionally terminated via operator stop or polite GPU yield.
+    pub fn was_stopped_by_operator_or_yield(&self, worker_id: &str) -> bool {
+        self.last_exited_stderr_for(worker_id)
+            .is_some_and(|s| s == "stopped_by_operator_or_yield")
     }
 
     /// True when at least one non-pinned RustMesh worker has exceeded its `idle_ttl_secs`.
@@ -1217,6 +1301,10 @@ impl RealProcessSupervisor {
             .collect();
         for id in &expired {
             if let Some(mut w) = self.workers.remove(id) {
+                self.record_exited_stderr(
+                    id.clone(),
+                    "stopped_by_operator_or_yield".to_string(),
+                );
                 if w.uses_local_hub_gpu && w.child.is_some() {
                     self.last_local_stop_at = Some(Instant::now());
                 }
@@ -1258,12 +1346,7 @@ impl RealProcessSupervisor {
                     } else {
                         tail
                     };
-                    if self.last_exited_stderr.len() >= 16 {
-                        if let Some(first_k) = self.last_exited_stderr.keys().next().cloned() {
-                            self.last_exited_stderr.remove(&first_k);
-                        }
-                    }
-                    self.last_exited_stderr.insert(id.clone(), recorded);
+                    self.record_exited_stderr(id.clone(), recorded);
                     stale_logs.push(p);
                 }
             }
@@ -1356,6 +1439,23 @@ impl RealProcessSupervisor {
             }
         }
     }
+}
+
+/// Evaluates whether a worker satisfies the policy checks for graceful cluster hot-swap eviction
+/// (ready, local-GPU resident, zero active/queued requests, pin policy respected, not excluded).
+pub(super) fn is_swappable_idle_local_policy_match(
+    w: &LiveChildWorker,
+    exclude_low: &str,
+    include_pinned: bool,
+) -> bool {
+    w.ready
+        && w.uses_local_hub_gpu
+        && (include_pinned || !w.keep_warm)
+        && w.live_requests_running.unwrap_or(0) == 0
+        && w.live_requests_waiting.unwrap_or(0) == 0
+        && (exclude_low.is_empty()
+            || (!w.served_model_alias.eq_ignore_ascii_case(exclude_low)
+                && !crate::v2_features::matches_model_filename(&w.resolved_model, exclude_low)))
 }
 
 /// Terminates a child process and (on Unix) its entire process group (`SIGTERM` first with a

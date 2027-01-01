@@ -66,23 +66,28 @@ pub async fn yield_toggle_handler(
 
     let mut drained = 0u32;
     if enabled {
-        let stopped_ids: Vec<String> = if let Ok(mut sup) = st.supervisor.lock() {
-            let local_ids: Vec<String> = sup
-                .list_workers()
-                .into_iter()
-                .filter(|w| w.uses_local_hub_gpu)
-                .map(|w| w.worker_id)
-                .collect();
-            let mut stopped = Vec::new();
-            for wid in local_ids {
-                if sup.stop_worker(&wid).is_ok() {
-                    stopped.push(wid);
+        let sup_arc = Arc::clone(&st.supervisor);
+        let stopped_ids: Vec<String> = tokio::task::spawn_blocking(move || {
+            if let Ok(mut sup) = sup_arc.lock() {
+                let local_ids: Vec<String> = sup
+                    .list_workers()
+                    .into_iter()
+                    .filter(|w| w.uses_local_hub_gpu)
+                    .map(|w| w.worker_id)
+                    .collect();
+                let mut stopped = Vec::new();
+                for wid in local_ids {
+                    if sup.stop_worker(&wid).is_ok() {
+                        stopped.push(wid);
+                    }
                 }
+                stopped
+            } else {
+                Vec::new()
             }
-            stopped
-        } else {
-            Vec::new()
-        };
+        })
+        .await
+        .unwrap_or_default();
         drained = stopped_ids.len() as u32;
         if !stopped_ids.is_empty() {
             if let Ok(mut eng) = st.engine.lock() {

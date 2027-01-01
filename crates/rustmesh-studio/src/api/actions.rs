@@ -264,7 +264,7 @@ pub async fn receive_one_ws_snapshot(
     let _ = ws_stream.close(None).await;
 }
 
-fn select_action_timeout(path: &str) -> Duration {
+pub fn select_action_timeout(path: &str) -> Duration {
     if matches!(
         path,
         "/v1/rustmesh/engines/upgrade"
@@ -274,6 +274,7 @@ fn select_action_timeout(path: &str) -> Duration {
             | "/v1/rustmesh/operator/chaos-gauntlet"
             | "/v1/rustmesh/benchmark/run"
             | "/v1/rustmesh/models/sync"
+            | "/v1/rustmesh/models/hot-swap"
             | "/v1/rustmesh/workers/spawn"
             | "/v1/rustmesh/engines/freetoken/serve"
             | "/v1/rustmesh/engines/magnitude/serve"
@@ -838,6 +839,9 @@ pub(super) fn apply_fresh_ws_snapshot(
         }
         if let Some(v) = msg.get("horizon_kv") {
             s.horizon_kv = v.clone();
+        }
+        if let Some(v) = msg.get("kv_sessions") {
+            s.kv_sessions = v.clone();
         }
         if let Some(v) = msg.get("hardware_matrix") {
             s.hardware_matrix = v.clone();

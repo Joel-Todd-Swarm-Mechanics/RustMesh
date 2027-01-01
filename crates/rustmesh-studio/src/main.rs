@@ -222,6 +222,7 @@ struct RustMeshStudioApp {
     model_sync_filter: String,
     model_sync_show_all: bool,
     pending_delete_model: Option<String>,
+    kv_session_name_draft: String,
     op_auto_sync_fit_models: bool,
     auto_sync_saving_until: Option<Instant>,
     // Endpoint Manager 1-click USB sync & optional custom target folder
@@ -477,6 +478,7 @@ impl RustMeshStudioApp {
             model_sync_filter: String::new(),
             model_sync_show_all: false,
             pending_delete_model: None,
+            kv_session_name_draft: String::new(),
             op_auto_sync_fit_models: false,
             auto_sync_saving_until: None,
             usb_sync_target: String::new(),

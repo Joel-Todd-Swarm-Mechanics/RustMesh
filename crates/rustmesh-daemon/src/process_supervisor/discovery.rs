@@ -67,7 +67,7 @@ impl RealProcessSupervisor {
             workers: BTreeMap::new(),
             reserved_spawns: BTreeMap::new(),
             rpc_restarts: Default::default(),
-            last_exited_stderr: BTreeMap::new(),
+            last_exited_stderr: VecDeque::new(),
             last_local_stop_at: None,
         }
     }

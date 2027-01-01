@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
 PackageIdentifier: Joel-Todd.RustMesh
-PackageVersion: 2.7.0
+PackageVersion: 2.8.0
 PackageLocale: en-US
 Publisher: Joel Todd
 PublisherUrl: https://github.com/joel-todd
@@ -37,7 +37,7 @@ NestedInstallerFiles:
     PortableCommandAlias: rustmesh-tray
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/joel-todd/RustMesh/releases/download/v2.7.0/rustmesh-v2.7.0-windows-x86_64.zip
+    InstallerUrl: https://github.com/joel-todd/RustMesh/releases/download/v2.8.0/rustmesh-v2.8.0-windows-x86_64.zip
     InstallerSha256: REPLACE_WITH_RELEASE_SHA256_ON_PUBLISH
 ManifestType: singleton
 ManifestVersion: 1.6.0

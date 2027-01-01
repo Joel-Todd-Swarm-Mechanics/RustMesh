@@ -1009,6 +1009,11 @@ impl MeshHubRegistry {
                     rec.local_openai_tunnel_base_url = None;
                     rec.remote_openai_port = None;
                     rec.update_tunnel_error(true, None);
+                    if rec.last_rpc_tunnel_error.as_deref()
+                        == Some("peer_gpu_reserved_for_idle_model")
+                    {
+                        rec.update_tunnel_error(false, None);
+                    }
                 }).ok_or("Remote service session changed during stop")?;
                 self.notify_changed();
                 Ok(message)

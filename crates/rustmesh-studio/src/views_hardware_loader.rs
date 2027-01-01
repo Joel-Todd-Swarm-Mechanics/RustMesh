@@ -19,7 +19,7 @@ use crate::smart_fit::{
 use rustmesh_core::wan_split_planner::SplitWorkload;
 use crate::theme::{
     accent_card, badge, danger_button, performance_reading, primary_button, responsive_cols,
-    section_title, worker_performance, BG_CANVAS,
+    secondary_button, section_title, worker_performance, BG_CANVAS,
     BG_SURFACE, BORDER_STRONG, BORDER_SUBTLE, BRAND_AMBER, BRAND_COPPER, STATE_ERR, STATE_OK,
     STATE_WARN, TEXT_DIM, TEXT_MUTED, TEXT_PRIMARY,
 };
@@ -1688,6 +1688,10 @@ impl RustMeshStudioApp {
                 );
                 let stop_local_flight =
                     self.backend.is_path_in_flight("/v1/rustmesh/workers/stop");
+                let pin_local_flight =
+                    self.backend.is_path_in_flight("/v1/rustmesh/workers/pin");
+                let kv_save_flight =
+                    self.backend.is_path_in_flight("/v1/rustmesh/kv-sessions/save");
                 for w in &managed_workers {
                     let wid = w
                         .get("worker_id")
@@ -1698,6 +1702,18 @@ impl RustMeshStudioApp {
                         .and_then(Value::as_str)
                         .unwrap_or(wid);
                     let eng = w.get("engine").and_then(Value::as_str).unwrap_or("engine");
+                    let keep_warm = w.get("keep_warm").and_then(Value::as_bool).unwrap_or(false);
+                    let swa_full_on = w
+                        .get("applied_optimisations")
+                        .and_then(Value::as_array)
+                        .is_some_and(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .any(|s| s == "swa_full_slot_retention=on")
+                        });
+                    let supports_kv_slot =
+                        matches!(eng, "llama_server" | "llama_server_rpc")
+                            && w.get("ready").and_then(Value::as_bool) == Some(true);
                     let base_ep = w
                         .get("base_url")
                         .and_then(Value::as_str)
@@ -1722,6 +1738,14 @@ impl RustMeshStudioApp {
                                         else { TEXT_MUTED },
                                 );
                                 badge(ui, eng, TEXT_MUTED);
+                                badge(
+                                    ui,
+                                    if keep_warm { "PINNED" } else { "SWAPPABLE" },
+                                    if keep_warm { BRAND_AMBER } else { TEXT_MUTED },
+                                );
+                                if swa_full_on {
+                                    badge(ui, "SWA-FULL", STATE_OK);
+                                }
                                 ui.label(
                                     RichText::new(alias)
                                         .color(TEXT_PRIMARY)
@@ -1734,6 +1758,55 @@ impl RustMeshStudioApp {
                                         .color(TEXT_DIM)
                                         .size(11.0),
                                 );
+                                if ui
+                                    .add_enabled(
+                                        snap.online && !pin_local_flight,
+                                        secondary_button(if keep_warm { "Unpin" } else { "Pin" })
+                                            .small(),
+                                    )
+                                    .on_hover_text(if keep_warm {
+                                        "Allow idle reaping and automatic cluster hot-swap eviction for this worker."
+                                    } else {
+                                        "Pin this worker in VRAM so automatic cluster hot-swap and idle reaping keep it resident."
+                                    })
+                                    .clicked()
+                                {
+                                    self.backend.dispatch(StudioAction::PostJson {
+                                        label: format!(
+                                            "{} Worker ({alias})",
+                                            if keep_warm { "Unpin" } else { "Pin" }
+                                        ),
+                                        path: "/v1/rustmesh/workers/pin".into(),
+                                        body: json!({
+                                            "worker_id": wid,
+                                            "keep_warm": !keep_warm,
+                                        }),
+                                        headers: vec![],
+                                    });
+                                }
+                                if supports_kv_slot
+                                    && ui
+                                        .add_enabled(
+                                            snap.online && !kv_save_flight,
+                                            secondary_button("Save KV").small(),
+                                        )
+                                        .on_hover_text(
+                                            "Snapshot slot 0 KV cache to compressed NVMe for sub-40 ms cold resume across swaps.",
+                                        )
+                                        .clicked()
+                                {
+                                    let sid = self.kv_session_name_draft.trim().to_string();
+                                    self.backend.dispatch(StudioAction::PostJson {
+                                        label: format!("Save KV ({alias})"),
+                                        path: "/v1/rustmesh/kv-sessions/save".into(),
+                                        body: json!({
+                                            "worker_id": wid,
+                                            "session_id": sid,
+                                            "slot_id": 0,
+                                        }),
+                                        headers: vec![],
+                                    });
+                                }
                                 if ui
                                     .add_enabled(
                                         snap.online && !stop_local_flight,
@@ -1824,6 +1897,286 @@ impl RustMeshStudioApp {
                         });
                     ui.add_space(3.0);
                 }
+            }
+
+            // ================================================================
+            // SAVED KV SESSIONS & CLUSTER HOT-SWAP CACHE (Real-Time WS Pushed)
+            // ================================================================
+            let kv_sessions_arr: Vec<&Value> = snap
+                .kv_sessions
+                .get("sessions")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().collect())
+                .unwrap_or_default();
+            let kv_session_count = snap
+                .kv_sessions
+                .get("session_count")
+                .and_then(Value::as_u64)
+                .unwrap_or(kv_sessions_arr.len() as u64);
+            let kv_total_comp_mib = snap
+                .kv_sessions
+                .get("total_compressed_mib")
+                .and_then(Value::as_f64);
+            let kv_agg_ratio = snap
+                .kv_sessions
+                .get("aggregate_compression_ratio_x")
+                .and_then(Value::as_f64);
+            let sticky_hits = snap
+                .sticky_kv
+                .get("total_hits")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let sticky_misses = snap
+                .sticky_kv
+                .get("total_misses")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let sticky_total = sticky_hits.saturating_add(sticky_misses);
+            let sticky_ratio_pct = snap
+                .sticky_kv
+                .get("hit_ratio")
+                .and_then(Value::as_f64)
+                .map(|r| (r * 100.0).clamp(0.0, 100.0));
+            let sticky_tokens_saved = snap
+                .sticky_kv
+                .get("total_prompt_tokens_saved")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+
+            let has_ready_kv_worker = managed_workers.iter().any(|w| {
+                let eng = w.get("engine").and_then(Value::as_str).unwrap_or("");
+                matches!(eng, "llama_server" | "llama_server_rpc")
+                    && w.get("ready").and_then(Value::as_bool) == Some(true)
+            });
+
+            if !kv_sessions_arr.is_empty() || has_ready_kv_worker || sticky_total > 0 {
+                ui.add_space(10.0);
+                Frame::new()
+                    .fill(BG_SURFACE)
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(7))
+                    .inner_margin(Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Saved KV Sessions & Hot-Swap Cache")
+                                    .color(TEXT_PRIMARY)
+                                    .size(12.5)
+                                    .strong(),
+                            );
+                            badge(
+                                ui,
+                                &format!("{kv_session_count} SAVED"),
+                                if kv_session_count > 0 { STATE_OK } else { TEXT_MUTED },
+                            );
+                            if kv_session_count > 0 {
+                                if let (Some(comp_mib), Some(ratio)) = (kv_total_comp_mib, kv_agg_ratio) {
+                                    badge(
+                                        ui,
+                                        &format!("{comp_mib:.2} MiB · {ratio:.2}x"),
+                                        TEXT_MUTED,
+                                    );
+                                }
+                            }
+                            if sticky_total > 0 {
+                                if let Some(pct) = sticky_ratio_pct {
+                                    badge(
+                                        ui,
+                                        &format!("STICKY KV {pct:.1}% · {sticky_tokens_saved} TOK SAVED"),
+                                        BRAND_AMBER,
+                                    );
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Snapshot ID:")
+                                    .color(TEXT_DIM)
+                                    .size(11.5),
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.kv_session_name_draft)
+                                    .desired_width(250.0)
+                                    .hint_text("Optional custom name for Save KV (blank = autoswap)"),
+                            );
+                            ui.label(
+                                RichText::new("Auto-saved before cluster hot-swap eviction; sub-40 ms NVMe cold resume.")
+                                    .color(TEXT_DIM)
+                                    .size(11.0),
+                            );
+                        });
+                        ui.add_space(6.0);
+
+                        if kv_sessions_arr.is_empty() {
+                            ui.label(
+                                RichText::new(
+                                    "No persisted NVMe KV sessions yet. Click Save KV on a ready worker or switch models via Hot-Swap to preserve prompt cache.",
+                                )
+                                .color(TEXT_DIM)
+                                .size(11.5),
+                            );
+                        } else {
+                            let kv_restore_flight =
+                                self.backend.is_path_in_flight("/v1/rustmesh/kv-sessions/restore");
+                            let kv_hotswap_flight =
+                                self.backend.is_path_in_flight("/v1/rustmesh/models/hot-swap");
+                            let kv_delete_flight =
+                                self.backend.is_path_in_flight("/v1/rustmesh/kv-sessions/delete");
+
+                            for sess in kv_sessions_arr {
+                                let sid = sess
+                                    .get("session_id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("session");
+                                let model_name = sess
+                                    .get("model")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("");
+                                let slot_id = sess
+                                    .get("slot_id")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0);
+                                let tokens = sess
+                                    .get("tokens_saved")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0);
+                                let comp_mib = sess
+                                    .get("compressed_bytes")
+                                    .and_then(Value::as_u64)
+                                    .map(|b| b as f64 / 1_048_576.0)
+                                    .unwrap_or(0.0);
+                                let ratio_x = sess
+                                    .get("compression_ratio_x")
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or(1.0);
+                                let save_ms = sess
+                                    .get("save_ms")
+                                    .and_then(Value::as_f64);
+                                let resume_ms = sess
+                                    .get("last_cold_resume_ms")
+                                    .and_then(Value::as_f64);
+
+                                let matching_worker_id = managed_workers.iter().find_map(|w| {
+                                    let eng = w.get("engine").and_then(Value::as_str).unwrap_or("");
+                                    let ready = w.get("ready").and_then(Value::as_bool) == Some(true);
+                                    let alias = w
+                                        .get("served_model_alias")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("");
+                                    if ready
+                                        && matches!(eng, "llama_server" | "llama_server_rpc")
+                                        && !model_name.is_empty()
+                                        && alias.eq_ignore_ascii_case(model_name)
+                                    {
+                                        w.get("worker_id").and_then(Value::as_str)
+                                    } else {
+                                        None
+                                    }
+                                });
+
+                                Frame::new()
+                                    .fill(BG_CANVAS)
+                                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::symmetric(10, 7))
+                                    .show(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(
+                                                RichText::new(sid)
+                                                    .monospace()
+                                                    .strong()
+                                                    .color(TEXT_PRIMARY)
+                                                    .size(12.0),
+                                            );
+                                            if !model_name.is_empty() {
+                                                badge(ui, model_name, BRAND_COPPER);
+                                            }
+                                            let mut meta_bits = vec![
+                                                format!("{tokens} tok"),
+                                                format!("{comp_mib:.2} MiB ({ratio_x:.2}x)"),
+                                            ];
+                                            if let Some(ms) = save_ms {
+                                                meta_bits.push(format!("saved {ms:.1} ms"));
+                                            }
+                                            ui.label(
+                                                RichText::new(meta_bits.join(" · "))
+                                                    .color(TEXT_MUTED)
+                                                    .size(11.5),
+                                            );
+                                            if let Some(rms) = resume_ms {
+                                                badge(ui, &format!("RESUMED {rms:.1} ms"), STATE_OK);
+                                            }
+
+                                            if has_ready_kv_worker
+                                                && ui
+                                                    .add_enabled(
+                                                        snap.online && !kv_restore_flight,
+                                                        secondary_button("Cold Resume").small(),
+                                                    )
+                                                    .on_hover_text(
+                                                        "Decompress and restore this KV checkpoint directly into the running worker's slot.",
+                                                    )
+                                                    .clicked()
+                                            {
+                                                let mut body = json!({
+                                                    "session_id": sid,
+                                                    "slot_id": slot_id,
+                                                });
+                                                if let Some(wid) = matching_worker_id {
+                                                    body["worker_id"] = json!(wid);
+                                                }
+                                                self.backend.dispatch(StudioAction::PostJson {
+                                                    label: format!("Cold Resume ({sid})"),
+                                                    path: "/v1/rustmesh/kv-sessions/restore".into(),
+                                                    body,
+                                                    headers: vec![],
+                                                });
+                                            }
+
+                                            if !model_name.is_empty()
+                                                && ui
+                                                    .add_enabled(
+                                                        snap.online && !kv_hotswap_flight,
+                                                        primary_button("Hot-Swap & Resume").small(),
+                                                    )
+                                                    .on_hover_text(
+                                                        "Save any idle local worker's KV cache, swap in this session's model, and cold-resume this KV checkpoint.",
+                                                    )
+                                                    .clicked()
+                                            {
+                                                self.backend.dispatch(StudioAction::PostJson {
+                                                    label: format!("Hot-Swap & Resume ({model_name})"),
+                                                    path: "/v1/rustmesh/models/hot-swap".into(),
+                                                    body: json!({
+                                                        "model": model_name,
+                                                        "session_id": sid,
+                                                    }),
+                                                    headers: vec![],
+                                                });
+                                            }
+
+                                            if ui
+                                                .add_enabled(
+                                                    snap.online && !kv_delete_flight,
+                                                    danger_button("Delete").small(),
+                                                )
+                                                .on_hover_text("Delete this compressed NVMe KV snapshot.")
+                                                .clicked()
+                                            {
+                                                self.backend.dispatch(StudioAction::PostJson {
+                                                    label: format!("Delete KV Session ({sid})"),
+                                                    path: "/v1/rustmesh/kv-sessions/delete".into(),
+                                                    body: json!({ "session_id": sid }),
+                                                    headers: vec![],
+                                                });
+                                            }
+                                        });
+                                    });
+                                ui.add_space(4.0);
+                            }
+                        }
+                    });
             }
         });
     }

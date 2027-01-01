@@ -16,7 +16,7 @@
 //!   never OOMs or evicts external co-tenant models (e.g. LM Studio residents).
 //! - Real 5-minute (`300s`) idle VRAM reaper (`child.kill()` + `wait()`) and clean `Drop` teardown.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -59,11 +59,11 @@ pub(crate) fn sanitize_llama_kv_type(raw: &str) -> &'static str {
 }
 #[cfg(test)]
 use metrics::parse_freetoken_stats_json;
-pub(crate) use metrics::scrape_worker;
+pub(crate) use metrics::{scrape_worker, wait_for_worker_ready_async, ScrapeOutcome};
 pub use metrics::{
     invalidate_loopback_port_probe_cache, parse_cross_engine_prometheus_metrics,
     probe_loopback_freetoken_server, probe_loopback_magnitude_server, probe_rpc_peers,
-    select_best_magnitude_model_id, wait_for_worker_ready, WorkerLiveMetricsSnapshot,
+    select_best_magnitude_model_id, WorkerLiveMetricsSnapshot,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +160,10 @@ pub struct SpawnWorkerRequest {
     /// on Cat 5e / PCIe x4 CMP / MI50 workers; also triggered by `idle_ttl_secs = 0`).
     #[serde(default)]
     pub keep_warm: Option<bool>,
+    /// Enable full-size Sliding Window Attention KV cache (`--swa-full` on `llama.cpp >= b13435`)
+    /// so hybrid SWA models retain prefix checkpoints across multi-turn coding sessions and hot-swaps.
+    #[serde(default)]
+    pub swa_full: Option<bool>,
     /// Multi-machine LAN RPC server endpoints (`["192.168.1.50:50052"]` or `["127.0.0.1:50052"]`).
     #[serde(default)]
     pub rpc_peers: Vec<String>,
@@ -804,9 +808,10 @@ pub struct RealProcessSupervisor {
     reserved_spawns: BTreeMap<String, SpawnReservation>,
     /// Exclusive until a peer acknowledges the RPC restart or the operation ends.
     rpc_restarts: std::collections::BTreeSet<String>,
-    /// Preserves the last stderr tail of recently reaped workers (capped at 16) so
-    /// `wait_for_worker_ready` never gets `"worker_not_found"` if `list_workers()` reaps first.
-    last_exited_stderr: BTreeMap<String, String>,
+    /// FIFO ring of the most recent exited/stopped worker stderr tails (capped at 64) so
+    /// `wait_for_worker_ready` and mid-flight inference routing never lose freshly stopped
+    /// alphabetically-early worker IDs (e.g. `auto-*`, `sp-managed-1*`) to `"worker_not_found"`.
+    last_exited_stderr: VecDeque<(String, String)>,
     /// Timestamp of the most recent local-GPU child stop so background Patrol cycles ignore
     /// transient 1-4s pre-teardown NVML snapshots while CUDA frees physical pages.
     last_local_stop_at: Option<Instant>,
@@ -880,8 +885,10 @@ impl PendingWorkerReadinessGuard {
                 .ok_or("Worker disappeared before readiness checks")?;
             w.readiness_window = Some((Instant::now(), timeout));
         }
-        let mut result =
-            wait_for_worker_ready(client, self.instance.port, timeout, || self.check_alive()).await;
+        let mut result = wait_for_worker_ready_async(client, self.instance.port, timeout, || {
+            self.check_alive_async()
+        })
+        .await;
         if result.is_ok() {
             result = self.check_native_identity(client).await;
         }
@@ -949,12 +956,28 @@ impl PendingWorkerReadinessGuard {
                 );
             }
         }
-        if !self.check_alive().0 {
+        if !self.check_alive_async().await.0 {
             return Err("Native worker exited during identity verification".into());
         }
         Ok(())
     }
 
+    async fn check_alive_async(&self) -> (bool, String) {
+        let sup = std::sync::Arc::clone(&self.supervisor);
+        let wid = self.worker_id.clone();
+        let inst = self.instance;
+        tokio::task::spawn_blocking(move || {
+            let mut s = sup.lock().unwrap_or_else(|p| p.into_inner());
+            if s.workers.get(&wid).is_some_and(|w| w.instance() != inst) {
+                return (false, "worker_replaced_during_startup".into());
+            }
+            s.check_worker_alive_and_stderr(&wid)
+        })
+        .await
+        .unwrap_or_else(|_| (false, "check_alive_task_panicked".into()))
+    }
+
+    #[cfg(test)]
     fn check_alive(&self) -> (bool, String) {
         let mut sup = self.supervisor.lock().unwrap_or_else(|p| p.into_inner());
         if sup
@@ -965,6 +988,28 @@ impl PendingWorkerReadinessGuard {
             return (false, "worker_replaced_during_startup".into());
         }
         sup.check_worker_alive_and_stderr(&self.worker_id)
+    }
+
+    /// Cleanly aborts an unready worker off the Tokio async worker thread via `spawn_blocking`
+    /// so OS process termination and stderr unlink never stall Tokio timers or HTTP handlers.
+    pub(crate) async fn abort_off_thread(mut self) {
+        if self.disarmed {
+            return;
+        }
+        self.disarmed = true;
+        let sup = std::sync::Arc::clone(&self.supervisor);
+        let wid = self.worker_id.clone();
+        let inst = self.instance;
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut s = sup.lock().unwrap_or_else(|p| p.into_inner());
+            if s.workers
+                .get(&wid)
+                .is_some_and(|w| w.instance() == inst && !w.ready)
+            {
+                let _ = s.stop_worker(&wid);
+            }
+        })
+        .await;
     }
 
     pub(crate) fn mark_ready_and_disarm(mut self, alias: Option<&str>) -> bool {
@@ -992,13 +1037,25 @@ impl PendingWorkerReadinessGuard {
 impl Drop for PendingWorkerReadinessGuard {
     fn drop(&mut self) {
         if !self.disarmed {
-            let mut sup = self.supervisor.lock().unwrap_or_else(|p| p.into_inner());
-            if sup
-                .workers
-                .get(&self.worker_id)
-                .is_some_and(|w| w.instance() == self.instance && !w.ready)
-            {
-                let _ = sup.stop_worker(&self.worker_id);
+            let sup = std::sync::Arc::clone(&self.supervisor);
+            let wid = self.worker_id.clone();
+            let inst = self.instance;
+            let cleanup = move || {
+                let mut s = sup.lock().unwrap_or_else(|p| p.into_inner());
+                if s.workers
+                    .get(&wid)
+                    .is_some_and(|w| w.instance() == inst && !w.ready)
+                {
+                    let _ = s.stop_worker(&wid);
+                }
+            };
+            // Never run synchronous process termination or mutex waits on a Tokio async worker thread.
+            if tokio::runtime::Handle::try_current().is_ok() {
+                let _ = std::thread::Builder::new()
+                    .name("rustmesh-worker-abort".into())
+                    .spawn(cleanup);
+            } else {
+                cleanup();
             }
         }
     }

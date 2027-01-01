@@ -428,7 +428,11 @@ pub fn maybe_spawn_loopback_rpc_server(port: u16, cache_dir: &Path) -> Result<Ch
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // Keep Endpoint GPU workers at NORMAL_PRIORITY_CLASS so `rustmesh-node`'s ABOVE_NORMAL
+        // QUIC mesh transport & heartbeat loop strictly preempts worker CPU bursts.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
+        cmd.creation_flags(CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS);
     }
     let child = cmd
         .spawn()
@@ -938,7 +942,11 @@ fn spawn_local_llama_server_impl(
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // Keep Endpoint GPU workers at NORMAL_PRIORITY_CLASS so `rustmesh-node`'s ABOVE_NORMAL
+        // QUIC mesh transport & heartbeat loop strictly preempts worker CPU bursts.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
+        cmd.creation_flags(CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS);
     }
     if strict_jit {
         std::net::TcpListener::bind(std::net::SocketAddr::from(([127, 0, 0, 1], port)))

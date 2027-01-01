@@ -1966,10 +1966,67 @@ pub(crate) async fn spawn_managed_worker(
             ));
         }
     }
+    // F1 Cluster Hot-Swap remote idle-peer reclaim: when launching a cooperative `llama_server_rpc`
+    // split against specific enrolled peers, gracefully unload any *idle* (`active_requests == 0`)
+    // warm local model holding `peer_gpu_reserved_for_idle_model` over encrypted QUIC so the peer
+    // transitions cleanly back into cooperative RPC mode without ever interrupting active chats.
+    if !req.rpc_peers.is_empty()
+        && RealEngineKind::from_str_lossy(&req.engine) == RealEngineKind::LlamaServerRpc
+    {
+        let target_eps: std::collections::HashSet<String> = req
+            .rpc_peers
+            .iter()
+            .map(|ep| ep.trim().to_ascii_lowercase())
+            .filter(|ep| !ep.is_empty())
+            .collect();
+        let idle_warm_peer_ids: Vec<String> = st
+            .mesh_hub
+            .registry
+            .list_peers()
+            .into_iter()
+            .filter(|p| {
+                p.active_requests == 0
+                    && (!p.node.warm_models.is_empty()
+                        || crate::routes_diagnostics::is_intentional_rpc_reservation(
+                            p.last_rpc_tunnel_error.as_deref(),
+                        ))
+                    && p.local_rpc_tunnel_endpoint
+                        .as_ref()
+                        .is_some_and(|ep| target_eps.contains(&ep.trim().to_ascii_lowercase()))
+            })
+            .map(|p| p.node.node_id)
+            .collect();
+        if !idle_warm_peer_ids.is_empty() {
+            let mut reclaimed = 0usize;
+            for pid in &idle_warm_peer_ids {
+                if st
+                    .mesh_hub
+                    .registry
+                    .remote_stop_model_on_peer(pid)
+                    .await
+                    .is_ok()
+                {
+                    reclaimed += 1;
+                    rustmesh_core::record_flight_event(
+                        "supervisor",
+                        "remote_idle_peer_reclaimed_for_rpc",
+                        "info",
+                        json!({ "node_id": pid }),
+                    );
+                }
+            }
+            if reclaimed > 0 {
+                // Allow remote GPU CUDA driver + loopback rpc-server lock to settle cleanly.
+                tokio::time::sleep(Duration::from_millis(600)).await;
+            }
+        }
+    }
+
     // Bounded transient loopback-RPC recovery: if a co-tenant workstation spike briefly exhausts
     // Windows ephemeral TCP ports (`WSAEADDRINUSE` / `10048`) causing `llama-server --rpc` to fail
     // connecting to our own healthy `127.0.0.1:<rpc_port>` tunnel within seconds of launch, retry
     // cleanly up to 2 times with progressive cooldown before returning HTTP 502.
+    let spawn_started_at = Instant::now();
     let mut attempt = 0u8;
     let max_rpc_transient_retries: u8 =
         if wait_ready && RealEngineKind::from_str_lossy(&req.engine) == RealEngineKind::LlamaServerRpc {
@@ -2046,16 +2103,59 @@ pub(crate) async fn spawn_managed_worker(
                         ));
                     }
                     summary.ready = true;
+                    rustmesh_core::record_flight_event(
+                        "supervisor",
+                        "worker_spawn",
+                        "info",
+                        json!({
+                            "worker_id": &summary.worker_id,
+                            "engine": &summary.engine,
+                            "alias": &summary.served_model_alias,
+                            "rpc_peers": summary.rpc_peers.len(),
+                            "ready_ms": spawn_started_at.elapsed().as_millis() as u64,
+                        }),
+                    );
                     break (summary, launch, instance);
                 }
                 Err(err) => {
-                    // `pending_guard` drops right here and stops the worker automatically!
-                    drop(pending_guard);
+                    // Stop unready worker off the Tokio thread so process kill never stalls timers!
+                    pending_guard.abort_off_thread().await;
                     let is_transient_rpc_loopback = attempt < max_rpc_transient_retries
                         && err.contains("Failed to connect to 127.0.0.1:");
                     if is_transient_rpc_loopback {
                         attempt += 1;
                         let wait_s = 5u64 * u64::from(attempt);
+                        if attempt == 2 && !req.rpc_peers.is_empty() {
+                            let target_eps: std::collections::HashSet<String> = req
+                                .rpc_peers
+                                .iter()
+                                .map(|ep| ep.trim().to_ascii_lowercase())
+                                .collect();
+                            let heal_ids: Vec<String> = st
+                                .mesh_hub
+                                .registry
+                                .list_peers()
+                                .into_iter()
+                                .filter(|p| {
+                                    p.active_requests == 0
+                                        && p.node.warm_models.is_empty()
+                                        && p.local_rpc_tunnel_endpoint.as_ref().is_some_and(|ep| {
+                                            target_eps.contains(&ep.trim().to_ascii_lowercase())
+                                        })
+                                })
+                                .map(|p| p.node.node_id)
+                                .collect();
+                            for pid in heal_ids {
+                                let _ = st
+                                    .mesh_hub
+                                    .registry
+                                    .execute_peer_safe_admin(
+                                        &pid,
+                                        rustmesh_net::SafeAdminAction::HealLoopbackRpc,
+                                    )
+                                    .await;
+                            }
+                        }
                         rustmesh_core::record_flight_event(
                             "supervisor",
                             "rpc_loopback_spawn_retry",
@@ -2069,8 +2169,30 @@ pub(crate) async fn spawn_managed_worker(
                         tokio::time::sleep(Duration::from_secs(wait_s)).await;
                         continue;
                     }
+                    let is_intentional_cancel = err.contains("stopped_by_operator_or_yield");
+                    rustmesh_core::record_flight_event(
+                        "supervisor",
+                        if is_intentional_cancel {
+                            "worker_spawn_cancelled"
+                        } else {
+                            "worker_spawn_failed"
+                        },
+                        if is_intentional_cancel { "info" } else { "error" },
+                        json!({
+                            "worker_id": &summary.worker_id,
+                            "engine": &summary.engine,
+                            "ready_ms": spawn_started_at.elapsed().as_millis() as u64,
+                            "early_exit": !is_intentional_cancel
+                                && (err.contains("exited before ready") || err.contains("exited prematurely")),
+                            "error": &err,
+                        }),
+                    );
                     return Err((
-                        StatusCode::BAD_GATEWAY,
+                        if is_intentional_cancel {
+                            StatusCode::CONFLICT
+                        } else {
+                            StatusCode::BAD_GATEWAY
+                        },
                         Json(json!({
                             "ok": false,
                             "error": err,
@@ -2079,7 +2201,7 @@ pub(crate) async fn spawn_managed_worker(
                             "engine": summary.engine,
                             "verification": {
                                 "verified": false,
-                                "state": "failed_postcondition",
+                                "state": if is_intentional_cancel { "cancelled_by_operator_or_yield" } else { "failed_postcondition" },
                                 "method": "loopback_http_health_and_process_alive",
                                 "verified_at_epoch_ms": now_epoch_ms(),
                             },
@@ -2105,7 +2227,7 @@ pub(crate) async fn spawn_managed_worker(
                 let confirmed = match pending_guard.wait(&bg_client, ready_timeout).await {
                     Ok(()) => pending_guard.mark_ready_and_disarm(None),
                     Err(_) => {
-                        drop(pending_guard);
+                        pending_guard.abort_off_thread().await;
                         false
                     }
                 };
@@ -3287,5 +3409,68 @@ pub(crate) async fn workers_spec_gate_post_handler(
                 })),
             )
         }
+    }
+}
+
+/// `POST /v1/rustmesh/workers/pin`: Toggles a live managed worker between `PINNED` (`keep_warm=true`,
+/// protected from idle reaping and automatic cluster hot-swap eviction) and `SWAPPABLE` (`keep_warm=false`).
+pub(crate) async fn workers_pin_handler(
+    State(st): State<DaemonState>,
+    Json(payload): Json<Value>,
+) -> impl IntoResponse {
+    let worker_id = payload
+        .get("worker_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if worker_id.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "worker_id is required.",
+            })),
+        );
+    }
+    let keep_warm = payload
+        .get("keep_warm")
+        .or_else(|| payload.get("pinned"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let idle_ttl_secs = payload.get("idle_ttl_secs").and_then(Value::as_u64);
+    let sup_arc = Arc::clone(&st.supervisor);
+    let wid_owned = worker_id.to_string();
+    let res = tokio::task::spawn_blocking(move || {
+        let mut sup = sup_arc.lock().unwrap_or_else(|p| p.into_inner());
+        sup.set_worker_pin(&wid_owned, keep_warm, idle_ttl_secs)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("set_worker_pin task join error: {e}")));
+
+    match res {
+        Ok(worker) => {
+            crate::ws_stream::invalidate_ws_snapshot_cache();
+            let _ = st.ws_notify.send(());
+            let state_word = if worker.keep_warm { "pinned" } else { "swappable" };
+            let msg = format!(
+                "Worker '{}' ({}) is now {} (idle TTL: {}s).",
+                worker.worker_id, worker.served_model_alias, state_word, worker.idle_ttl_secs
+            );
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "worker": worker,
+                    "message": msg,
+                })),
+            )
+        }
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "ok": false,
+                "error": err,
+            })),
+        ),
     }
 }

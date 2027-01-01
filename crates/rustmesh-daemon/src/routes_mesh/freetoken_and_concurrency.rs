@@ -1171,61 +1171,65 @@ pub(crate) async fn freetoken_stop_handler(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let stopped_list = st
-        .supervisor
-        .lock()
-        .map_err(|_| "supervisor lock poisoned".to_string())
-        .and_then(|mut s| {
-            let out = if let Some(ref wid) = explicit_id {
-                if let Ok(sum) = s.stop_worker(wid) {
-                    vec![sum]
-                } else if wid != "freetoken-qstar" {
-                    return Err(format!("No active FreeToken worker matching '{wid}'."));
+    let sup_arc = Arc::clone(&st.supervisor);
+    let stopped_list = tokio::task::spawn_blocking(move || {
+        sup_arc
+            .lock()
+            .map_err(|_| "supervisor lock poisoned".to_string())
+            .and_then(|mut s| {
+                let out = if let Some(ref wid) = explicit_id {
+                    if let Ok(sum) = s.stop_worker(wid) {
+                        vec![sum]
+                    } else if wid != "freetoken-qstar" {
+                        return Err(format!("No active FreeToken worker matching '{wid}'."));
+                    } else {
+                        Vec::new()
+                    }
                 } else {
                     Vec::new()
-                }
-            } else {
-                Vec::new()
-            };
-            let out = if !out.is_empty() {
-                out
-            } else {
-                let matching_ids: Vec<String> = s
+                };
+                let out = if !out.is_empty() {
+                    out
+                } else {
+                    let matching_ids: Vec<String> = s
+                        .list_workers()
+                        .into_iter()
+                        .filter(|w| {
+                            w.engine == process_supervisor::RealEngineKind::FreeToken
+                                || w.port == default_ft_port
+                                || w.worker_id == "freetoken-qstar"
+                                || w.worker_id.starts_with("gui-qstar")
+                                || w.worker_id.starts_with("gui-pool")
+                                || w.worker_id.starts_with("freetoken")
+                                || w.worker_id.contains("qstar")
+                                || w.worker_id.contains("pooled-moe")
+                        })
+                        .map(|w| w.worker_id)
+                        .collect();
+                    if matching_ids.is_empty() {
+                        return Err(
+                            "No active FreeToken / q* MoE workers are currently running.".to_string(),
+                        );
+                    }
+                    let mut acc = Vec::new();
+                    for id in matching_ids {
+                        if let Ok(sum) = s.stop_worker(&id) {
+                            acc.push(sum);
+                        }
+                    }
+                    acc
+                };
+                let stopped_ids: std::collections::BTreeSet<String> =
+                    out.iter().map(|w| w.worker_id.clone()).collect();
+                let still_present = s
                     .list_workers()
                     .into_iter()
-                    .filter(|w| {
-                        w.engine == process_supervisor::RealEngineKind::FreeToken
-                            || w.port == default_ft_port
-                            || w.worker_id == "freetoken-qstar"
-                            || w.worker_id.starts_with("gui-qstar")
-                            || w.worker_id.starts_with("gui-pool")
-                            || w.worker_id.starts_with("freetoken")
-                            || w.worker_id.contains("qstar")
-                            || w.worker_id.contains("pooled-moe")
-                    })
-                    .map(|w| w.worker_id)
-                    .collect();
-                if matching_ids.is_empty() {
-                    return Err(
-                        "No active FreeToken / q* MoE workers are currently running.".to_string(),
-                    );
-                }
-                let mut acc = Vec::new();
-                for id in matching_ids {
-                    if let Ok(sum) = s.stop_worker(&id) {
-                        acc.push(sum);
-                    }
-                }
-                acc
-            };
-            let stopped_ids: std::collections::BTreeSet<String> =
-                out.iter().map(|w| w.worker_id.clone()).collect();
-            let still_present = s
-                .list_workers()
-                .into_iter()
-                .any(|w| stopped_ids.contains(&w.worker_id) && w.alive);
-            Ok((out, still_present))
-        });
+                    .any(|w| stopped_ids.contains(&w.worker_id) && w.alive);
+                Ok((out, still_present))
+            })
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("stop_worker task failed: {e}")));
     match stopped_list {
         Ok((workers, still_present)) => {
             let _ = st.ws_notify.send(());

@@ -26,15 +26,34 @@ impl WorkerLiveMetricsSnapshot {
     }
 }
 
-/// Fetch a bounded response from a managed engine. Do not interpret error pages as metrics.
-async fn fetch_sample(client: &reqwest::Client, port: u16, path: &str) -> Option<String> {
+enum MetricSampleFetch {
+    Ok(String),
+    NotFoundOrError,
+    TimedOut,
+}
+
+/// Fetch a bounded response from a managed engine. Do not interpret error pages as metrics,
+/// and distinguish timeouts from HTTP 404 so busy RPC workers never receive redundant fallback probes.
+async fn fetch_sample(client: &reqwest::Client, port: u16, path: &str) -> MetricSampleFetch {
     const LIMIT: usize = 4 * 1024 * 1024;
-    let response = client.get(format!("http://127.0.0.1:{port}/{path}"))
-        .timeout(Duration::from_millis(1200)).send().await.ok()?;
+    let response = match client
+        .get(format!("http://127.0.0.1:{port}/{path}"))
+        .header(reqwest::header::CONNECTION, "close")
+        .timeout(Duration::from_millis(2500))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) if e.is_timeout() => return MetricSampleFetch::TimedOut,
+        Err(_) => return MetricSampleFetch::NotFoundOrError,
+    };
     if !response.status().is_success() {
-        return None;
+        return MetricSampleFetch::NotFoundOrError;
     }
-    bounded_text(response, LIMIT).await
+    match bounded_text(response, LIMIT).await {
+        Some(body) => MetricSampleFetch::Ok(body),
+        None => MetricSampleFetch::NotFoundOrError,
+    }
 }
 
 async fn bounded_text(mut response: reqwest::Response, limit: usize) -> Option<String> {
@@ -51,30 +70,50 @@ async fn bounded_text(mut response: reqwest::Response, limit: usize) -> Option<S
     String::from_utf8(body).ok()
 }
 
+pub(crate) enum ScrapeOutcome {
+    Updated(String, u16, WorkerLiveMetricsSnapshot),
+    TimedOut(String),
+    NoMetrics,
+}
+
 /// Fast replicas publish independently, without holding the supervisor lock over I/O.
 pub(crate) async fn scrape_worker(
     client: &reqwest::Client,
     supervisor: &std::sync::Mutex<RealProcessSupervisor>,
     target: (String, u16, Instant),
-) -> Option<(String, u16, WorkerLiveMetricsSnapshot)> {
+) -> ScrapeOutcome {
     let (id, port, started) = target;
     let sampled = Instant::now();
-    let mut snap = fetch_sample(client, port, "metrics").await
-        .map(|body| parse_cross_engine_prometheus_metrics(&body)).unwrap_or_default();
+    let mut snap = match fetch_sample(client, port, "metrics").await {
+        MetricSampleFetch::Ok(body) => parse_cross_engine_prometheus_metrics(&body),
+        MetricSampleFetch::TimedOut => return ScrapeOutcome::TimedOut(id),
+        MetricSampleFetch::NotFoundOrError => WorkerLiveMetricsSnapshot::default(),
+    };
     if !snap.has_any() {
-        snap = parse_freetoken_stats_json(&fetch_sample(client, port, "v1/stats").await?);
+        match fetch_sample(client, port, "v1/stats").await {
+            MetricSampleFetch::Ok(body) => snap = parse_freetoken_stats_json(&body),
+            MetricSampleFetch::TimedOut => return ScrapeOutcome::TimedOut(id),
+            MetricSampleFetch::NotFoundOrError => {}
+        }
     }
     if !snap.has_any() {
-        return None;
+        return ScrapeOutcome::NoMetrics;
     }
-    let mut sup = supervisor.try_lock().ok()?;
-    let worker = sup.workers.get_mut(&id)?;
-    if !worker.ready || worker.port != port || worker.started_at != started
-        || worker.metrics_updated_at.is_some_and(|at| at >= sampled) {
-        return None;
+    let Ok(mut sup) = supervisor.try_lock() else {
+        return ScrapeOutcome::NoMetrics;
+    };
+    let Some(worker) = sup.workers.get_mut(&id) else {
+        return ScrapeOutcome::NoMetrics;
+    };
+    if !worker.ready
+        || worker.port != port
+        || worker.started_at != started
+        || worker.metrics_updated_at.is_some_and(|at| at >= sampled)
+    {
+        return ScrapeOutcome::NoMetrics;
     }
     worker.apply_metrics(&snap, sampled);
-    Some((id, port, snap))
+    ScrapeOutcome::Updated(id, port, snap)
 }
 
 /// Parses live Prometheus `/metrics` expositions from `vLLM`, `SGLang`, `mistral.rs`, and `llama.cpp`
@@ -413,7 +452,13 @@ async fn readiness_probe(client: &reqwest::Client, url: &str, deadline: Instant,
     if remaining.is_zero() {
         return Probe::Waiting;
     }
-    let Ok(response) = client.get(url).timeout(remaining.min(Duration::from_secs(2))).send().await else {
+    let Ok(response) = client
+        .get(url)
+        .header(reqwest::header::CONNECTION, "close")
+        .timeout(remaining.min(Duration::from_secs(2)))
+        .send()
+        .await
+    else {
         return Probe::Waiting;
     };
     if response.url().as_str() != url {
@@ -435,14 +480,15 @@ async fn readiness_probe(client: &reqwest::Client, url: &str, deadline: Instant,
     }
 }
 
-pub async fn wait_for_worker_ready<F>(
+pub async fn wait_for_worker_ready_async<F, Fut>(
     client: &reqwest::Client,
     port: u16,
     timeout_secs: u64,
     mut check_alive_and_stderr: F,
 ) -> Result<(), String>
 where
-    F: FnMut() -> (bool, String),
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = (bool, String)>,
 {
     let effective_timeout_secs = clamp_worker_ready_timeout_secs(timeout_secs);
     let started = Instant::now();
@@ -462,7 +508,7 @@ where
                 Probe::Unsupported => continue,
             }
         }
-        let (alive, stderr_tail) = check_alive_and_stderr();
+        let (alive, stderr_tail) = check_alive_and_stderr().await;
         if !alive {
             return Err(format!(
                 "Worker on 127.0.0.1:{port} exited before becoming ready. stderr tail: {}",
@@ -486,7 +532,7 @@ where
         };
         tokio::time::sleep(poll_interval.min(deadline.saturating_duration_since(Instant::now()))).await;
     }
-    let (_, stderr_tail) = check_alive_and_stderr();
+    let (_, stderr_tail) = check_alive_and_stderr().await;
     Err(format!(
         "Worker on 127.0.0.1:{port} did not confirm readiness within {effective_timeout_secs}s. stderr tail: {}",
         stderr_tail.trim()
@@ -824,7 +870,7 @@ mod tests {
         });
 
         let client = reqwest::Client::new();
-        wait_for_worker_ready(&client, port, 5, || (true, String::new()))
+        wait_for_worker_ready_async(&client, port, 5, || async { (true, String::new()) })
             .await
             .expect("ready");
         assert!(!is_port_recently_offline(port));

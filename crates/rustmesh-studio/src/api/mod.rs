@@ -8,7 +8,9 @@ pub use actions::{
     compute_live_in_flight, open_github_release_url, receive_one_ws_snapshot, AppUpdateInfo,
 };
 #[cfg(test)]
-pub use actions::{apply_ws_snapshot, build_ws_url_with_key, is_safe_github_release_url};
+pub use actions::{
+    apply_ws_snapshot, build_ws_url_with_key, is_safe_github_release_url, select_action_timeout,
+};
 
 use std::collections::VecDeque;
 use std::process::{Child, Command, Stdio};
@@ -73,6 +75,7 @@ pub struct ClusterLiveSnapshot {
     pub benchmark: Value,
     pub sticky_kv: Value,
     pub horizon_kv: Value,
+    pub kv_sessions: Value,
     pub hardware_matrix: Value,
     pub oob_profiles: Value,
     pub fleet_models: Value,

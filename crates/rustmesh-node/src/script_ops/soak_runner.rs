@@ -95,6 +95,11 @@ fn is_polite_cotenant_yield(code: u16, sval: &Value) -> bool {
             || err.starts_with("HUB_GPU_YIELDED")
             || err.starts_with("VRAM_SAFETY_BLOCK")
             || err.starts_with("THERMAL_GUARD")
+            || err.starts_with("THERMAL_COOLDOWN_BLOCK")
+    } else if code == 503 {
+        err.starts_with("THERMAL_COOLDOWN_BLOCK")
+            || err.starts_with("HUB_GPU_YIELDED")
+            || err.starts_with("VRAM_SAFETY_BLOCK")
     } else if code == 502 {
         err.contains("stopped_by_operator_or_yield")
     } else {
@@ -481,6 +486,15 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
                                     best_tps = Some(best_tps.map_or(tps, |cur| cur.max(tps)));
                                 }
                             }
+                            Ok((code, cval)) if is_polite_cotenant_yield(code, &cval) => {
+                                report.cotenant_yield_deferrals += 1;
+                                eprintln!(
+                                    "[soak-runner] Cycle {cycle} single-GPU chat politely deferred (co-tenant yield): {}",
+                                    cval.get("error").and_then(Value::as_str).unwrap_or("yielded")
+                                );
+                                all_ok = false;
+                                break;
+                            }
                             Ok((code, cval)) => {
                                 all_ok = false;
                                 report.single_gpu_local.record_fail(format!(
@@ -535,17 +549,21 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
             .map(|arr| {
                 arr.iter()
                     .filter(|p| {
-                        let warm_empty = p
-                            .pointer("/node/warm_models")
-                            .and_then(Value::as_array)
-                            .is_none_or(Vec::is_empty);
                         let idle_reqs =
                             p.get("active_requests").and_then(Value::as_u64).unwrap_or(0) == 0;
+                        let tunnel_err_ok = |key: &str| {
+                            p.get(key).and_then(Value::as_str).is_none_or(|e| {
+                                let t = e.trim();
+                                t.is_empty() || t == "peer_gpu_reserved_for_idle_model"
+                            })
+                        };
+                        // Allow idle peers holding a JIT-warmed model (`active_requests == 0` /
+                        // `peer_gpu_reserved_for_idle_model`) so the soak continuously verifies
+                        // F1 remote idle-peer hot-swap reclaim + 2-PC QUIC splits across all cycles.
                         p.get("stale").and_then(Value::as_bool) != Some(true)
-                            && p.get("last_tunnel_error").is_none_or(Value::is_null)
-                            && p.get("last_rpc_tunnel_error").is_none_or(Value::is_null)
+                            && tunnel_err_ok("last_tunnel_error")
+                            && tunnel_err_ok("last_rpc_tunnel_error")
                             && idle_reqs
-                            && warm_empty
                             && p.pointer("/node/interconnect")
                                 .and_then(Value::as_str)
                                 .is_some_and(|ic| ic.contains("wired") || ic.contains("ethernet"))
@@ -654,6 +672,13 @@ pub async fn run_soak_runner_cli(args: &[String]) -> Result<(), Box<dyn std::err
                                             .two_pc_quic_split
                                             .record_pass(t0.elapsed().as_millis() as u64, tps);
                                     }
+                                }
+                                Ok((code, cval)) if is_polite_cotenant_yield(code, &cval) => {
+                                    report.cotenant_yield_deferrals += 1;
+                                    eprintln!(
+                                        "[soak-runner] Cycle {cycle} 2-PC split chat politely deferred (co-tenant yield): {}",
+                                        cval.get("error").and_then(Value::as_str).unwrap_or("yielded")
+                                    );
                                 }
                                 Ok((code, cval)) => {
                                     let msg = format!("Cycle {cycle} 2-PC split chat HTTP {code}: {cval}");
@@ -902,6 +927,10 @@ mod tests {
         assert!(is_polite_cotenant_yield(
             409,
             &json!({"error": "RPC_PEER_BUSY: peer owns tunnel"})
+        ));
+        assert!(is_polite_cotenant_yield(
+            503,
+            &json!({"error": "THERMAL_COOLDOWN_BLOCK: Hub GPU at 78C (yield 74C, latched=true) must cool <= 64C before spawning local GPU workers."})
         ));
         assert!(is_polite_cotenant_yield(
             502,

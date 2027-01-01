@@ -7,7 +7,7 @@
 One pure-Rust binary (zero Python, zero Node): OpenAI-compatible gateway (`127.0.0.1:11435`), mutual-TLS QUIC tensor pooling, built-in MCP server, and a native 60 FPS desktop app.
 
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org)
-[![Release](https://img.shields.io/badge/release-v2.7.0-0ea5e9?style=flat-square)](https://github.com/joel-todd/RustMesh/releases)
+[![Release](https://img.shields.io/badge/release-v2.8.0-0ea5e9?style=flat-square)](https://github.com/joel-todd/RustMesh/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-22c55e?style=flat-square)](LICENSE)
 [![Benchmarks](https://img.shields.io/badge/verified-Win%20%7C%20Linux%20%7C%20macOS-8b5cf6?style=flat-square)](docs/BENCHMARKS.md)
 [![M8ven Score](https://m8ven.ai/badge/mcp/joel-todd-swarm-mechanics-rustmesh-e6ssyp?v=cc8a034c0b939c2309fa7ae241b17dbd)](https://m8ven.ai/mcp/joel-todd-swarm-mechanics-rustmesh-e6ssyp?s=readme)

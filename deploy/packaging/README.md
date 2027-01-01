@@ -39,7 +39,7 @@ brew install --build-from-source ./deploy/packaging/homebrew/rustmesh.rb
 Generate an offline Ed25519 author provenance keypair and sign a tamper-evident Merkle source + binary attestation (`RELEASE_PROVENANCE.json`):
 
 ```bash
-rustmesh-node sign-release --keygen --sign --artifacts-dir target/release --author "Joel Todd"
+rustmesh-node sign-release --keygen --sign --artifacts-dir target/release --author "RustMesh Contributors"
 rustmesh-node sign-release --verify RELEASE_PROVENANCE.json --artifacts-dir target/release
 ```
 

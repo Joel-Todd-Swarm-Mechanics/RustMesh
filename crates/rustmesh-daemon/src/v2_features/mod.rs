@@ -10,10 +10,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use axum::extract::State;
 use axum::http::HeaderMap;
+use axum::response::IntoResponse;
+use axum::Json;
 use rustmesh_core::StickySlotAssignment;
 use rustmesh_net::now_epoch_s;
 use serde::{Deserialize, Serialize};
@@ -758,8 +761,141 @@ async fn try_jit_peer(
     None
 }
 
+/// Snapshots KV slot 0 for each eligible idle local-GPU `llama-server` / `llama-server-rpc`
+/// worker into compressed NVMe storage (`autoswap-<alias>.rmkv`) before stopping it cleanly.
+/// Never touches active in-flight workers or external co-tenants; respects `keep_warm` pins
+/// unless `include_pinned` is explicitly requested by an operator hot-swap action.
+async fn evict_idle_local_workers_with_kv_save(
+    st: &DaemonState,
+    exclude_alias: &str,
+    include_pinned: bool,
+) -> (Vec<String>, Vec<Value>) {
+    let candidates = {
+        let sup_arc = Arc::clone(&st.supervisor);
+        let ex = exclude_alias.to_string();
+        tokio::task::spawn_blocking(move || {
+            let mut sup = sup_arc.lock().unwrap_or_else(|p| p.into_inner());
+            sup.list_swappable_idle_local_workers(&ex, include_pinned)
+        })
+        .await
+        .unwrap_or_default()
+    };
+    let mut evicted_ids = Vec::new();
+    let mut saved_sessions = Vec::new();
+    for w in candidates {
+        if matches!(
+            w.engine,
+            crate::process_supervisor::RealEngineKind::LlamaServer
+                | crate::process_supervisor::RealEngineKind::LlamaServerRpc
+        ) {
+            let sid = crate::routes_diagnostics::autoswap_session_id_for_model(
+                &w.served_model_alias,
+            );
+            if let Ok(meta) = crate::routes_diagnostics::save_kv_session_for_worker(
+                st,
+                &sid,
+                0,
+                &w.worker_id,
+                w.port,
+                &w.served_model_alias,
+            )
+            .await
+            {
+                saved_sessions.push(json!({
+                    "session_id": meta.session_id,
+                    "model": meta.model,
+                    "tokens_saved": meta.tokens_saved,
+                    "save_ms": meta.save_ms,
+                    "compression_ratio_x": meta.compression_ratio_x,
+                }));
+            }
+        }
+        let sup_arc = Arc::clone(&st.supervisor);
+        let wid = w.worker_id.clone();
+        let stopped = tokio::task::spawn_blocking(move || {
+            let mut sup = sup_arc.lock().unwrap_or_else(|p| p.into_inner());
+            sup.stop_worker(&wid).is_ok()
+        })
+        .await
+        .unwrap_or(false);
+        if stopped {
+            if let Ok(mut eng) = st.engine.lock() {
+                eng.worker_supervisor.remove_worker(&w.worker_id);
+            }
+            evicted_ids.push(w.worker_id);
+        }
+    }
+    if !evicted_ids.is_empty() {
+        crate::ws_stream::invalidate_ws_snapshot_cache();
+        let _ = st.ws_notify.send(());
+        // Brief grace window for GPU driver VRAM release before spawning the incoming model.
+        tokio::time::sleep(Duration::from_millis(450)).await;
+    }
+    (evicted_ids, saved_sessions)
+}
+
+/// Automatically restores an explicit or `autoswap-<alias>` compressed KV checkpoint into slot 0
+/// of a freshly spawned `llama-server` / `llama-server-rpc` worker (`<40 ms` cold resume).
+async fn try_auto_restore_kv_for_worker(
+    st: &DaemonState,
+    summary: &crate::process_supervisor::ManagedWorkerSummary,
+    explicit_session_id: Option<&str>,
+) -> Option<Value> {
+    if !matches!(
+        summary.engine,
+        crate::process_supervisor::RealEngineKind::LlamaServer
+            | crate::process_supervisor::RealEngineKind::LlamaServerRpc
+    ) {
+        return None;
+    }
+    let candidate_sid = explicit_session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            crate::routes_diagnostics::autoswap_session_id_for_model(&summary.served_model_alias)
+        });
+    let sid_check = candidate_sid.clone();
+    let exists = tokio::task::spawn_blocking(move || {
+        crate::routes_diagnostics::has_persisted_kv_session(&sid_check)
+    })
+    .await
+    .unwrap_or(false);
+    if !exists {
+        return None;
+    }
+    match crate::routes_diagnostics::restore_kv_session_for_worker(st, &candidate_sid, 0, summary.port)
+        .await
+    {
+        Ok((sid, tokens_restored, restored_bytes, cold_resume_ms)) => {
+            rustmesh_core::record_flight_event(
+                "hot_swap",
+                "kv_auto_cold_resume",
+                "info",
+                json!({
+                    "session_id": sid,
+                    "worker_id": summary.worker_id,
+                    "model": summary.served_model_alias,
+                    "tokens_restored": tokens_restored,
+                    "cold_resume_ms": cold_resume_ms,
+                }),
+            );
+            Some(json!({
+                "session_id": sid,
+                "tokens_restored": tokens_restored,
+                "restored_bytes": restored_bytes,
+                "cold_resume_ms": cold_resume_ms,
+            }))
+        }
+        Err(_) => None,
+    }
+}
+
 /// Automatic admission uses supervised workers or a peer command that
-/// atomically refuses resident replacement on the peer itself.
+/// atomically refuses resident replacement on the peer itself. When local VRAM
+/// is full solely because of idle unpinned RustMesh workers, transparently
+/// snapshots their KV slots to NVMe, evicts them cleanly, loads the requested
+/// model, and cold-resumes its saved KV state if present (`F1`).
 pub(crate) async fn try_jit_autoload_model(
     st: &DaemonState,
     requested_model: &str,
@@ -778,6 +914,12 @@ pub(crate) async fn try_jit_autoload_model(
     }) {
         return Ok(None);
     }
+    let explicit_session_id = headers
+        .get("x-rustmesh-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let scan = st.clone();
     let model = requested_model.to_owned();
     let files = tokio::task::spawn_blocking(move || {
@@ -807,6 +949,7 @@ pub(crate) async fn try_jit_autoload_model(
             return Ok(Some(JitLoadTarget::Managed(target)));
         }
         let origin = SpawnOrigin::Chat { allow_hub };
+        let mut hot_swap_attempted = false;
         let summary = loop {
             if let Some(target) = try_jit_peer(st, &name, &path, bytes, alias, &work, local_only).await {
                 return Ok(Some(target));
@@ -817,6 +960,26 @@ pub(crate) async fn try_jit_autoload_model(
                 Err((StatusCode::UNPROCESSABLE_ENTITY, _)) if work.parallel_slots > 1 => {
                     work.parallel_slots = (work.parallel_slots / 2).max(1);
                     size_chat_context(&mut work, prompt.saturating_add(output))?;
+                }
+                Err((StatusCode::UNPROCESSABLE_ENTITY | StatusCode::INSUFFICIENT_STORAGE, _))
+                    if allow_hub && !hot_swap_attempted =>
+                {
+                    hot_swap_attempted = true;
+                    let (evicted, saved) =
+                        evict_idle_local_workers_with_kv_save(st, alias, false).await;
+                    if evicted.is_empty() {
+                        break None;
+                    }
+                    rustmesh_core::record_flight_event(
+                        "hot_swap",
+                        "auto_evicted_idle_workers",
+                        "info",
+                        json!({
+                            "incoming_model": alias,
+                            "evicted_workers": evicted,
+                            "saved_kv_sessions": saved,
+                        }),
+                    );
                 }
                 Err((StatusCode::UNPROCESSABLE_ENTITY, _)) => break None,
                 // A failed pending worker is cleaned up by its readiness guard.
@@ -831,6 +994,7 @@ pub(crate) async fn try_jit_autoload_model(
             }
         };
         let Some(summary) = summary else { continue };
+        let _ = try_auto_restore_kv_for_worker(st, &summary, explicit_session_id.as_deref()).await;
         let allowed = crate::routes_inference::local_rpc_routes(st, local_only);
         return st.supervisor.lock().ok().and_then(|mut s| {
             s.peek_chat_route(&name, Some(&summary.worker_id), allowed.as_ref(),
@@ -842,6 +1006,245 @@ pub(crate) async fn try_jit_autoload_model(
     // JIT placement is optional. Existing authorised warm peers or the
     // configured upstream may serve even when this host cannot cold-load.
     Ok(None)
+}
+
+/// `POST /v1/rustmesh/models/hot-swap`: Explicit cluster-wide model hot-swap with automatic
+/// pre-eviction KV slot snapshotting and post-load compressed KV cold-resume (`F1`).
+pub(crate) async fn models_hot_swap_handler(
+    State(st): State<DaemonState>,
+    headers: HeaderMap,
+    Json(payload): Json<Value>,
+) -> impl IntoResponse {
+    use axum::http::StatusCode;
+    use crate::routes_mesh::{spawn_managed_worker, SpawnOrigin};
+    let model_raw = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if model_raw.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "model alias or filename is required." })),
+        );
+    }
+    let session_id = payload
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let force_evict_pinned = payload
+        .get("force_evict_pinned")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let local_only = crate::is_local_only_requested(&headers);
+    let allowed = crate::routes_inference::local_rpc_routes(&st, local_only);
+
+    // 1. Fast path: requested model is already warm & ready in VRAM.
+    if let Some((target, worker_port)) = st.supervisor.lock().ok().and_then(|mut sup| {
+        let target = sup.peek_chat_route(model_raw, None, allowed.as_ref(), 0, true)?;
+        let port = sup
+            .list_workers()
+            .into_iter()
+            .find(|w| w.worker_id == target.worker_id)
+            .map(|w| w.port)?;
+        Some((target, port))
+    }) {
+        let mut restored = None;
+        if let Some(ref sid) = session_id {
+            match crate::routes_diagnostics::restore_kv_session_for_worker(
+                &st,
+                sid,
+                0,
+                worker_port,
+            )
+            .await
+            {
+                Ok((res_sid, tokens, bytes, ms)) => {
+                    restored = Some(json!({
+                        "session_id": res_sid,
+                        "tokens_restored": tokens,
+                        "restored_bytes": bytes,
+                        "cold_resume_ms": ms,
+                    }));
+                }
+                Err(err) => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({
+                            "ok": false,
+                            "swapped": false,
+                            "worker_id": target.worker_id,
+                            "model": target.served_model_alias,
+                            "error": format!(
+                                "Model '{}' is warm on '{}', but KV cold-resume failed: {err}",
+                                target.served_model_alias, target.worker_id
+                            ),
+                        })),
+                    );
+                }
+            }
+        }
+        let msg = if let Some(ref r) = restored {
+            format!(
+                "Model '{}' is already warm on '{}' and cold-resumed KV session '{}' in {:.1} ms.",
+                target.served_model_alias,
+                target.worker_id,
+                r.get("session_id").and_then(Value::as_str).unwrap_or("session"),
+                r.get("cold_resume_ms").and_then(Value::as_f64).unwrap_or(0.0)
+            )
+        } else {
+            format!(
+                "Model '{}' is already warm and ready on '{}'.",
+                target.served_model_alias, target.worker_id
+            )
+        };
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "swapped": false,
+                "worker_id": target.worker_id,
+                "model": target.served_model_alias,
+                "evicted_workers": [],
+                "saved_outgoing_sessions": [],
+                "restored_session": restored,
+                "message": msg,
+            })),
+        );
+    }
+
+    // 2. Resolve model GGUF on disk.
+    let scan_st = st.clone();
+    let model_owned = model_raw.to_string();
+    let files = tokio::task::spawn_blocking(move || {
+        jit_candidates(discover_local_gguf_files(&scan_st), &model_owned)
+    })
+    .await
+    .unwrap_or_default();
+    let Some((name, path, bytes)) = files.into_iter().next() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "ok": false,
+                "error": format!("Model '{model_raw}' was not found in registered local model directories."),
+            })),
+        );
+    };
+    let alias = Path::new(&name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&name)
+        .to_string();
+    let lock = jit_autoload_single_flight(&name);
+    let _guard = lock.lock().await;
+
+    let work = match tokio::task::spawn_blocking(|| {
+        chat_split_workload(4_096, 1_024, rustmesh_core::ProjectPriorityTier::Tier0Realtime)
+    })
+    .await
+    {
+        Ok(Ok(w)) => w,
+        _ => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "ok": false, "error": "Host memory discovery failed during hot-swap." })),
+            );
+        }
+    };
+
+    // 3. When no local NVMe KV session was explicitly requested, prefer an idle remote peer first;
+    //    otherwise save outgoing KV + evict idle local workers + spawn on Hub + cold-resume KV.
+    if session_id.is_none() {
+        if let Some(JitLoadTarget::Peer {
+            node_id,
+            base_url,
+            served_model_alias,
+            ..
+        }) = try_jit_peer(&st, &name, &path, bytes, &alias, &work, local_only).await
+        {
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "swapped": true,
+                    "placement": "remote_peer",
+                    "node_id": node_id,
+                    "base_url": base_url,
+                    "model": served_model_alias,
+                    "evicted_workers": [],
+                    "saved_outgoing_sessions": [],
+                    "restored_session": null,
+                    "message": format!("Hot-swapped '{}' onto remote peer '{}'.", served_model_alias, node_id),
+                })),
+            );
+        }
+    }
+
+    let (evicted_workers, saved_outgoing_sessions) =
+        evict_idle_local_workers_with_kv_save(&st, &alias, force_evict_pinned).await;
+    let req = chat_worker_request(&name, &path, &alias, &work);
+    match Box::pin(spawn_managed_worker(
+        st.clone(),
+        &headers,
+        req,
+        SpawnOrigin::Chat { allow_hub: true },
+    ))
+    .await
+    {
+        Ok(launch) => {
+            let restored =
+                try_auto_restore_kv_for_worker(&st, &launch.summary, session_id.as_deref()).await;
+            let resume_note = restored
+                .as_ref()
+                .map(|r| {
+                    format!(
+                        " + cold-resumed '{}' in {:.1} ms",
+                        r.get("session_id").and_then(Value::as_str).unwrap_or("kv"),
+                        r.get("cold_resume_ms").and_then(Value::as_f64).unwrap_or(0.0)
+                    )
+                })
+                .unwrap_or_default();
+            let msg = format!(
+                "Hot-swapped '{}' onto '{}' (saved {} outgoing KV session(s), evicted {} idle worker(s){}).",
+                launch.summary.served_model_alias,
+                launch.summary.worker_id,
+                saved_outgoing_sessions.len(),
+                evicted_workers.len(),
+                resume_note
+            );
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "swapped": true,
+                    "placement": "local_hub",
+                    "worker": launch.summary,
+                    "evicted_workers": evicted_workers,
+                    "saved_outgoing_sessions": saved_outgoing_sessions,
+                    "restored_session": restored,
+                    "message": msg,
+                })),
+            )
+        }
+        Err((status, Json(err_body))) => {
+            let err_msg = err_body
+                .get("error")
+                .and_then(|e| e.as_str().or_else(|| e.get("message").and_then(Value::as_str)))
+                .unwrap_or("Hot-swap worker launch failed.")
+                .to_string();
+            (
+                status,
+                Json(json!({
+                    "ok": false,
+                    "error": err_msg,
+                    "evicted_workers": evicted_workers,
+                    "saved_outgoing_sessions": saved_outgoing_sessions,
+                })),
+            )
+        }
+    }
 }
 
 /// Zero-VRAM On-Demand Vision (`mmproj`) Lifecycle:

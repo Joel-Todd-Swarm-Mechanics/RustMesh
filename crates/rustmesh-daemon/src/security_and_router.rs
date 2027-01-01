@@ -451,6 +451,7 @@ fn cached_local_host_mesh_caps() -> LocalHostMeshCaps {
 pub(crate) fn warm_local_host_mesh_capabilities() {
     let _ = cached_local_host_mesh_caps();
     let _ = refresh_live_local_engine_names_sync();
+    let _ = rustmesh_net::discover_local_ipv4_interfaces();
 }
 
 fn engine_names_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> {
@@ -1052,6 +1053,7 @@ pub(crate) fn build_router(state: DaemonState) -> Router {
         .route("/v1/rustmesh/models/register-dir", post(v2_features::models_register_dir_handler))
         .route("/v1/rustmesh/models/unregister-dir", post(v2_features::models_unregister_dir_handler))
         .route("/v1/rustmesh/models/delete", post(v2_features::models_delete_handler))
+        .route("/v1/rustmesh/models/hot-swap", post(v2_features::models_hot_swap_handler))
         .route("/v1/rustmesh/models/sync", post(v2_features::models_sync_handler))
         .route("/v1/rustmesh/models/sync/policy", post(v2_features::models_sync_policy_handler))
         .route("/v1/rustmesh/benchmark/run", post(v2_features::cluster_benchmark_run_handler))
@@ -1152,6 +1154,7 @@ pub(crate) fn build_router(state: DaemonState) -> Router {
         .route("/v1/meshborne/workers/spawn", post(workers_spawn_handler))
         .route("/v1/rustmesh/workers/stop", post(workers_stop_handler))
         .route("/v1/meshborne/workers/stop", post(workers_stop_handler))
+        .route("/v1/rustmesh/workers/pin", post(workers_pin_handler))
         .route(
             "/v1/rustmesh/workers/retire-idle",
             post(workers_retire_idle_handler),

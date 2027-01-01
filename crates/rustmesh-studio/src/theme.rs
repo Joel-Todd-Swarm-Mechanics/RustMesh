@@ -311,6 +311,14 @@ pub fn primary_button(label: impl Into<String>) -> egui::Button<'static> {
     .corner_radius(CornerRadius::same(4))
 }
 
+/// Secondary action: matte obsidian surface with crisp light ink and subtle titanium border.
+pub fn secondary_button(label: impl Into<String>) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(label.into()).color(TEXT_PRIMARY))
+        .fill(BG_SURFACE)
+        .stroke(Stroke::new(1.0_f32, BORDER_STRONG))
+        .corner_radius(CornerRadius::same(4))
+}
+
 /// Semantic destructive/stop action button: quiet matte obsidian with crisp muted crimson ink.
 pub fn danger_button(label: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(

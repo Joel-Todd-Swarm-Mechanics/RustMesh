@@ -318,7 +318,7 @@ pub(crate) fn extract_all_prompt_text(payload: &Value) -> String {
 
 const CHAT_ATTEMPTS: usize = 3;
 const CHAT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(180);
-const CHAT_RECOVERY_TIMEOUT: Duration = Duration::from_secs(20);
+const CHAT_RECOVERY_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_CHAT_SLO_MS: u64 = 30 * 60 * 1_000;
 const TRANSIENT_UPSTREAM_RETRY_BACKOFFS_MS: [u64; 2] = [150, 400];
 
@@ -1268,8 +1268,24 @@ pub(crate) async fn v1_chat_completions_handler(
                     })),
                 ).into_response();
             };
-            let mut out_req = st
-                .http_client
+            // On transient transport retries (`transient_retry_idx > 0`), use a non-pooled
+            // HTTP client so we NEVER pop a second stale/half-closed keep-alive socket from
+            // `st.http_client`'s idle pool when a loopback worker recently restarted on the same port.
+            static RETRY_FRESH_CLIENT: std::sync::OnceLock<reqwest::Client> =
+                std::sync::OnceLock::new();
+            let req_client: &reqwest::Client = if transient_retry_idx > 0 {
+                RETRY_FRESH_CLIENT.get_or_init(|| {
+                    reqwest::Client::builder()
+                        .connect_timeout(Duration::from_secs(4))
+                        .pool_max_idle_per_host(0)
+                        .tcp_nodelay(true)
+                        .build()
+                        .unwrap_or_else(|_| st.http_client.clone())
+                })
+            } else {
+                &st.http_client
+            };
+            let mut out_req = req_client
                 .post(&attempt.url)
                 .timeout(timeout)
                 .header("x-request-id", &request_id);
@@ -1285,9 +1301,20 @@ pub(crate) async fn v1_chat_completions_handler(
             // feedback. Never hold the synchronous supervisor lock across I/O.
             let mut worker_still_original = true;
             if attempt.execution_mode == "managed_os_worker" {
-                worker_still_original = managed_target.as_ref().is_some_and(|target| {
-                    st.supervisor.lock().unwrap_or_else(|p| p.into_inner()).route_still_current(target, managed_since)
-                });
+                let (still_orig, intentionally_stopped, exited_stderr) =
+                    managed_target.as_ref().map_or((false, false, None), |target| {
+                        let mut sup = st.supervisor.lock().unwrap_or_else(|p| p.into_inner());
+                        let still = sup.route_still_current(target, managed_since);
+                        let stopped = sup.was_stopped_by_operator_or_yield(&target.worker_id);
+                        let stderr_tail = if !still && !stopped {
+                            sup.last_exited_stderr_for(&target.worker_id)
+                                .map(str::to_string)
+                        } else {
+                            None
+                        };
+                        (still, stopped, stderr_tail)
+                    });
+                worker_still_original = still_orig;
                 // A failed connection returned no bytes. An unpinned request
                 // may still try a warm replica if its selected worker just died.
                 if (!worker_still_original && (pinned_pid.is_some() || res.is_ok()))
@@ -1297,6 +1324,23 @@ pub(crate) async fn v1_chat_completions_handler(
                         "ok": false, "request_id": request_id,
                         "error": "Selected process or endpoint changed while connecting.",
                     }))).into_response();
+                }
+                if !worker_still_original
+                    && res.is_err()
+                    && attempt_idx + 1 >= attempts.len()
+                    && (intentionally_stopped
+                        || st.yield_state.lock().map(|y| y.enabled).unwrap_or(false))
+                {
+                    return (StatusCode::CONFLICT, Json(json!({
+                        "ok": false,
+                        "request_id": request_id,
+                        "error": "HUB_GPU_YIELDED: managed worker stopped mid-request by polite GPU yield or operator stop (stopped_by_operator_or_yield).",
+                    }))).into_response();
+                }
+                if let Some(tail) = exited_stderr {
+                    if res.is_err() {
+                        last_error_msg = format!("worker_exited_mid_request: {tail}");
+                    }
                 }
             } else if attempt.execution_mode == "quic_encrypted_peer_openai_tunnel"
                 && res.as_ref().is_ok_and(|response| {
@@ -1614,7 +1658,9 @@ pub(crate) async fn v1_chat_completions_handler(
                 return resp_out;
             }
             Err(err) => {
-                last_error_msg = err.to_string();
+                if !last_error_msg.starts_with("worker_exited_mid_request:") {
+                    last_error_msg = err.to_string();
+                }
                 let mut eng = st.engine.lock().unwrap_or_else(|p| p.into_inner());
                 eng.circuit_breakers.record_failure(&attempt.node_id, now_epoch_s());
                 if attempt_idx + 1 < attempts.len() {

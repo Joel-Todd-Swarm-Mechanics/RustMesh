@@ -102,6 +102,11 @@ pub(crate) const UPSTREAM_WATCHLIST: &[UpstreamWatchTarget] = &[
         category: "inference_patterns",
         reason: "MIT HorizonKV O(1)-VRAM attention via IEEE-754-sound DC-Box/QBox envelopes, Direct-IO NVMe L4 int8 paging, and sub-second 1M cold-resume sessions",
     },
+    UpstreamWatchTarget {
+        repo: "alesha-pro/Tundra",
+        category: "inference_engine",
+        reason: "MIT Ampere-first sm_86/sm_80 CUDA inference engine (W4A8 MoE prefill, adaptive DFlash2/MTP drafting, 3-tier offload)",
+    },
 ];
 
 pub(crate) fn is_apache2_compatible_spdx(spdx: &str) -> bool {
@@ -807,6 +812,12 @@ mod upstream_status_tests {
             .find(|t| t.repo == "ashhart/HKV")
             .expect("ashhart/HKV must be in UPSTREAM_WATCHLIST");
         assert_eq!(hkv.category, "inference_patterns");
+
+        let tundra = UPSTREAM_WATCHLIST
+            .iter()
+            .find(|t| t.repo == "alesha-pro/Tundra")
+            .expect("alesha-pro/Tundra must be in UPSTREAM_WATCHLIST");
+        assert_eq!(tundra.category, "inference_engine");
 
         let tag_headers = "HTTP/1.1 302 Found\r\nLocation: https://github.com/joshuaswarren/neuralsplice/releases/tag/v1.1.0\r\n";
         assert_eq!(

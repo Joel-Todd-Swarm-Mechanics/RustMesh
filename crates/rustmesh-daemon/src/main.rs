@@ -317,7 +317,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(4))
-        .pool_idle_timeout(Duration::from_secs(45))
+        .pool_idle_timeout(Duration::from_secs(15))
         .pool_max_idle_per_host(32)
         .tcp_keepalive(Some(Duration::from_secs(15)))
         .tcp_nodelay(true)
@@ -590,22 +590,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Background 250ms managed worker `/metrics` scraper (streams real-time prompt/decode tok/s over WebSockets!)
+    // Background managed worker `/metrics` scraper (streams real-time prompt/decode tok/s over WebSockets).
+    // Sleeps 1.5s *after* each scrape wave finishes so slow multi-node RPC prefill steps NEVER cause
+    // back-to-back zero-delay `/metrics` timeout storms against `llama-server`'s task queue.
     {
         let scrape_client = client.clone();
         let scrape_sup = Arc::clone(&supervisor);
         let scrape_ws = ws_notify.clone();
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_millis(250));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut backoff_until: std::collections::HashMap<String, Instant> =
+                std::collections::HashMap::new();
             loop {
-                interval.tick().await;
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                let now = Instant::now();
+                backoff_until.retain(|_, until| *until > now);
                 // Never block a Tokio worker thread waiting on `supervisor` during worker spawns/kills;
-                // a busy lock simply skips this 250ms scrape tick and retries cleanly on the next tick.
-                let targets = match scrape_sup.try_lock() {
-                    Ok(s) => s.active_worker_metrics_targets(),
+                // a busy lock simply skips this scrape tick and retries cleanly on the next tick.
+                let targets: Vec<_> = match scrape_sup.try_lock() {
+                    Ok(s) => s
+                        .active_worker_metrics_targets()
+                        .into_iter()
+                        .filter(|(id, _, _)| !backoff_until.contains_key(id))
+                        .collect(),
                     Err(_) => continue,
                 };
+                if targets.is_empty() {
+                    continue;
+                }
                 let samples = futures_util::stream::iter(targets)
                     .map(|target| {
                         process_supervisor::scrape_worker(&scrape_client, &scrape_sup, target)
@@ -613,12 +624,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .buffer_unordered(8);
                 futures_util::pin_mut!(samples);
                 // Signal once per scrape wave. A slow worker never holds back the
-                // first successful sample. The regular tick covers later arrivals.
+                // first successful sample. Busy RPC workers that time out back off for 12s
+                // so `llama-server` is never spammed with `cancel task` lines mid-prefill.
                 let mut notified = false;
-                while let Some(sample) = samples.next().await {
-                    if sample.is_some() && !notified {
-                        let _ = scrape_ws.send(());
-                        notified = true;
+                while let Some(outcome) = samples.next().await {
+                    match outcome {
+                        process_supervisor::ScrapeOutcome::Updated(..) => {
+                            if !notified {
+                                let _ = scrape_ws.send(());
+                                notified = true;
+                            }
+                        }
+                        process_supervisor::ScrapeOutcome::TimedOut(id) => {
+                            backoff_until.insert(id, Instant::now() + Duration::from_secs(12));
+                        }
+                        process_supervisor::ScrapeOutcome::NoMetrics => {}
                     }
                 }
             }

@@ -1,4 +1,4 @@
-# RustMesh Studio User Manual (`v2.7.0`)
+# RustMesh Studio User Manual (`v2.8.0`)
 
 RustMesh Studio is the native Rust application for Windows, Linux and macOS, rendered with `eframe`/`egui`. Use it to manage models, placement, hardware, devices and recovery. The Rust daemon provides the shared API and WebSocket telemetry. The tray opens Studio, and headless clients can use the API directly.
 
@@ -36,7 +36,7 @@ RustMesh Studio has five navigation groups, a live status bar and a workspace fo
 
 ### Top Status Bar Badges, Freshness Pill & Post-Condition Banners
 
-- **`v2.7.0`**: Running RustMesh release version.
+- **`v2.8.0`**: Running RustMesh release version.
 - **`HUB ONLINE` (green) / `HUB OFFLINE` (amber)**: Shows whether the local `rustmesh-daemon` gateway on `http://127.0.0.1:11435` is running. If offline, go to **Settings & audit > Local hub** (`Ctrl+5`) and click **`Launch Local Hub`**.
 - **`AUTOPILOT: HYBRID POOL` / `LOCAL HUB ONLY` / `HUB YIELDED`**:
   - `HYBRID POOL`: Your Hub and at least one remote QUIC compute node are pooling GPUs together.

@@ -1196,6 +1196,9 @@ fn configure_quic_transport_wan_and_lan_profiles_match_durable_bdp_settings() {
     assert_eq!(lan_profile.receive_window_bytes, 128 * 1024 * 1024);
     assert_eq!(lan_profile.send_window_bytes, 128 * 1024 * 1024);
 
+    // Guard against the 4-packet min_cwnd vs 5-packet delayed-ACK deadlock (~372 KB/s on Windows):
+    // ack_eliciting_threshold MUST stay <= 1 (immediate ACK every <= 2 packets < 4-packet min_cwnd).
+    const { assert!(QUIC_SAFE_ACK_ELICITING_THRESHOLD <= 1) };
     assert!(configure_quic_transport(true).is_ok());
     assert!(configure_quic_transport(false).is_ok());
     assert!(configure_hub_quic_transport().is_ok());

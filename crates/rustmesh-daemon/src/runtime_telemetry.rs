@@ -109,6 +109,7 @@ impl RuntimeTelemetry {
             || path == "/v1/rustmesh/engines/high-concurrency/serve"
             || path == "/v1/rustmesh/models/delete"
             || path == "/v1/rustmesh/models/pull"
+            || path == "/v1/rustmesh/models/hot-swap"
             || path == "/v1/rustmesh/security/alert-webhook/test"
             || path == "/v1/rustmesh/patrol/run"
             || path == "/v1/rustmesh/benchmark/run"
