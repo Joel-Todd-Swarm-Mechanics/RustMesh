@@ -555,9 +555,9 @@ async fn engine_discovery_stale_while_revalidate_returns_immediately() {
     }
 
     let cache = TEST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-    let stale_ts = Instant::now()
-        .checked_sub(Duration::from_secs(600))
-        .unwrap_or_else(Instant::now);
+    let short_ttl = Duration::from_millis(25);
+    let stale_ts = Instant::now();
+    tokio::time::sleep(Duration::from_millis(45)).await;
     let sentinel = json!({ "sentinel_stale": true });
     *cache.lock().unwrap() = Some((stale_ts, sentinel.clone()));
 
@@ -565,14 +565,14 @@ async fn engine_discovery_stale_while_revalidate_returns_immediately() {
     let got1 = RealProcessSupervisor::discover_available_engines_with_cache(
         cache,
         &TEST_FLAG,
-        Duration::from_secs(300),
+        short_ttl,
         slow_probe,
     )
     .await;
     let got2 = RealProcessSupervisor::discover_available_engines_with_cache(
         cache,
         &TEST_FLAG,
-        Duration::from_secs(300),
+        short_ttl,
         slow_probe,
     )
     .await;
@@ -590,7 +590,15 @@ async fn engine_discovery_stale_while_revalidate_returns_immediately() {
         "stale-while-revalidate must not block caller on 120ms probe (took {elapsed_ms}ms)"
     );
 
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    let poll_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < poll_deadline {
+        if PROBE_CALLS.load(std::sync::atomic::Ordering::SeqCst) >= 1
+            && !TEST_FLAG.load(std::sync::atomic::Ordering::Acquire)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let refreshed = RealProcessSupervisor::discover_available_engines_with_cache(
         cache,
         &TEST_FLAG,
