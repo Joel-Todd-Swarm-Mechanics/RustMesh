@@ -1,6 +1,9 @@
 name: RustMesh Release Artifacts
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
@@ -36,13 +39,21 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      tag: ${{ steps.set-matrix.outputs.tag }}
+      platforms: ${{ steps.set-matrix.outputs.platforms }}
     steps:
       - id: set-matrix
         shell: bash
         run: |
+          TAG="${{ inputs.tag }}"
+          [ -n "$TAG" ] || TAG="${GITHUB_REF_NAME}"
+          PLAT="${{ inputs.platforms }}"
+          [ -n "$PLAT" ] || PLAT="all"
           MAC_OS="${{ inputs.macos_runner }}"
           [ -n "$MAC_OS" ] || MAC_OS="macos-latest"
-          case "${{ inputs.platforms }}" in
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "platforms=${PLAT}" >> "$GITHUB_OUTPUT"
+          case "${PLAT}" in
             macos-only)
               echo "matrix={\"include\":[{\"os\":\"${MAC_OS}\",\"target\":\"macos-aarch64\",\"ext\":\"\",\"archive_ext\":\"tar.gz\"}]}" >> "$GITHUB_OUTPUT"
               ;;
@@ -101,7 +112,7 @@ jobs:
           if [ "${{ matrix.target }}" = "macos-aarch64" ] && [ "$(uname -m)" != "arm64" ]; then
             BIN_SRC="target/aarch64-apple-darwin/release"
           fi
-          STAGE="dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}"
+          STAGE="dist/rustmesh-${{ needs.prepare.outputs.tag }}-${{ matrix.target }}"
           mkdir -p "$STAGE"
           for bin in rustmesh-daemon rustmesh-node rustmesh-studio; do
             cp "$BIN_SRC/${bin}${{ matrix.ext }}" "$STAGE/"
@@ -114,15 +125,15 @@ jobs:
           if [ "${{ matrix.target }}" = "macos-aarch64" ] && [ "$(uname -m)" = "arm64" ]; then
             "./target/release/rustmesh-node" package-macos-app --source-dir "$BIN_SRC" --out "$STAGE" --json
           fi
-          "./target/release/rustmesh-node${{ matrix.ext }}" sbom --cargo-lock Cargo.lock --artifacts-dir "$BIN_SRC" --out "dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}.cdx.json"
+          "./target/release/rustmesh-node${{ matrix.ext }}" sbom --cargo-lock Cargo.lock --artifacts-dir "$BIN_SRC" --out "dist/rustmesh-${{ needs.prepare.outputs.tag }}-${{ matrix.target }}.cdx.json"
           if [ "${{ matrix.target }}" = "windows-x86_64" ]; then
-            ARCHIVE="rustmesh-${{ inputs.tag }}-windows-x86_64.zip"
+            ARCHIVE="rustmesh-${{ needs.prepare.outputs.tag }}-windows-x86_64.zip"
             (cd "$STAGE" && powershell.exe -NoProfile -Command "Compress-Archive -Path * -DestinationPath '../$ARCHIVE' -Force")
             cd dist
           else
-            ARCHIVE="rustmesh-${{ inputs.tag }}-${{ matrix.target }}.tar.gz"
+            ARCHIVE="rustmesh-${{ needs.prepare.outputs.tag }}-${{ matrix.target }}.tar.gz"
             cd dist
-            tar -czf "$ARCHIVE" "rustmesh-${{ inputs.tag }}-${{ matrix.target }}"
+            tar -czf "$ARCHIVE" "rustmesh-${{ needs.prepare.outputs.tag }}-${{ matrix.target }}"
           fi
           if command -v sha256sum >/dev/null 2>&1; then
             sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
@@ -133,7 +144,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ARCHIVE="rustmesh-${{ inputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}"
+          ARCHIVE="rustmesh-${{ needs.prepare.outputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}"
           VERIFY_DIR="$(mktemp -d)"
           RUNTIME_DIR="$(mktemp -d)"
           cleanup() {
@@ -157,7 +168,7 @@ jobs:
             NATIVE_RUNTIME="$WIN_RUNTIME"
           else
             tar -xzf "dist/$ARCHIVE" -C "$VERIFY_DIR"
-            BIN_DIR="$VERIFY_DIR/rustmesh-${{ inputs.tag }}-${{ matrix.target }}"
+            BIN_DIR="$VERIFY_DIR/rustmesh-${{ needs.prepare.outputs.tag }}-${{ matrix.target }}"
             NATIVE_RUNTIME="$RUNTIME_DIR"
           fi
           if [ "${{ matrix.target }}" = "macos-aarch64" ] && [ "$(uname -m)" != "arm64" ]; then
@@ -213,9 +224,9 @@ jobs:
       - name: Attest immutable Sigstore Rekor build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: "dist/rustmesh-${{ inputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}"
+          subject-path: "dist/rustmesh-${{ needs.prepare.outputs.tag }}-${{ matrix.target }}.${{ matrix.archive_ext }}"
   publish-release:
-    needs: build
+    needs: [prepare, build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -240,23 +251,23 @@ jobs:
             echo "ERROR: no platform release archives were produced." >&2
             exit 1
           fi
-          if [ "${{ inputs.platforms }}" = "all" ]; then
+          if [ "${{ needs.prepare.outputs.platforms }}" = "all" ]; then
             for REQ in \
-              "rustmesh-${{ inputs.tag }}-windows-x86_64.zip" \
-              "rustmesh-${{ inputs.tag }}-linux-x86_64.tar.gz" \
-              "rustmesh-${{ inputs.tag }}-linux-aarch64.tar.gz" \
-              "rustmesh-${{ inputs.tag }}-macos-aarch64.tar.gz"; do
+              "rustmesh-${{ needs.prepare.outputs.tag }}-windows-x86_64.zip" \
+              "rustmesh-${{ needs.prepare.outputs.tag }}-linux-x86_64.tar.gz" \
+              "rustmesh-${{ needs.prepare.outputs.tag }}-linux-aarch64.tar.gz" \
+              "rustmesh-${{ needs.prepare.outputs.tag }}-macos-aarch64.tar.gz"; do
               if [ ! -f "$REQ" ]; then
                 echo "ERROR: refusing incomplete release publish: missing required archive '$REQ'." >&2
                 exit 1
               fi
             done
           fi
-          if ! gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
-            gh release create "${{ inputs.tag }}" --target "${{ github.sha }}" --title "RustMesh ${{ inputs.tag }}" --generate-notes
+          if ! gh release view "${{ needs.prepare.outputs.tag }}" >/dev/null 2>&1; then
+            gh release create "${{ needs.prepare.outputs.tag }}" --target "${{ github.sha }}" --title "RustMesh ${{ needs.prepare.outputs.tag }}" --generate-notes
           fi
           sha256sum "${ARCHIVES[@]}" > NEW_SHA256SUMS.txt
-          if gh release download "${{ inputs.tag }}" --pattern "SHA256SUMS.txt" --output EXISTING_SHA256SUMS.txt >/dev/null 2>&1; then
+          if gh release download "${{ needs.prepare.outputs.tag }}" --pattern "SHA256SUMS.txt" --output EXISTING_SHA256SUMS.txt >/dev/null 2>&1; then
             awk 'NR==FNR { seen[$2]=1; next } !($2 in seen)' NEW_SHA256SUMS.txt EXISTING_SHA256SUMS.txt > MERGED_SHA256SUMS.txt
             cat NEW_SHA256SUMS.txt >> MERGED_SHA256SUMS.txt
             mv MERGED_SHA256SUMS.txt SHA256SUMS.txt
@@ -266,10 +277,10 @@ jobs:
           fi
           LC_ALL=C sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
           UPLOAD_FILES=( *.zip *.tar.gz *.cdx.json SHA256SUMS.txt )
-          gh release upload "${{ inputs.tag }}" "${UPLOAD_FILES[@]}" --clobber
+          gh release upload "${{ needs.prepare.outputs.tag }}" "${UPLOAD_FILES[@]}" --clobber
   publish-oci:
-    needs: build
-    if: ${{ !cancelled() && needs.build.result == 'success' && inputs.platforms != 'macos-only' }}
+    needs: [prepare, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.prepare.outputs.platforms != 'macos-only' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -288,8 +299,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p prebuilt/amd64 prebuilt/arm64
-          tar -xzf "oci-assets/rustmesh-${{ inputs.tag }}-linux-x86_64.tar.gz" --strip-components=1 -C prebuilt/amd64 "rustmesh-${{ inputs.tag }}-linux-x86_64/rustmesh-node"
-          tar -xzf "oci-assets/rustmesh-${{ inputs.tag }}-linux-aarch64.tar.gz" --strip-components=1 -C prebuilt/arm64 "rustmesh-${{ inputs.tag }}-linux-aarch64/rustmesh-node"
+          tar -xzf "oci-assets/rustmesh-${{ needs.prepare.outputs.tag }}-linux-x86_64.tar.gz" --strip-components=1 -C prebuilt/amd64 "rustmesh-${{ needs.prepare.outputs.tag }}-linux-x86_64/rustmesh-node"
+          tar -xzf "oci-assets/rustmesh-${{ needs.prepare.outputs.tag }}-linux-aarch64.tar.gz" --strip-components=1 -C prebuilt/arm64 "rustmesh-${{ needs.prepare.outputs.tag }}-linux-aarch64/rustmesh-node"
           chmod +x prebuilt/amd64/rustmesh-node prebuilt/arm64/rustmesh-node
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -313,14 +324,14 @@ jobs:
         run: |
           set -euo pipefail
           OWNER_LOWER="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
-          VER="${{ inputs.tag }}"
+          VER="${{ needs.prepare.outputs.tag }}"
           VER="${VER#v}"
           IMAGE="ghcr.io/${OWNER_LOWER}/rustmesh"
           docker buildx build --target runtime-prebuilt --platform linux/amd64,linux/arm64 --push \
             -t "${IMAGE}:${VER}" -t "${IMAGE}:latest" .
   publish-mcp-registry:
-    needs: publish-oci
-    if: ${{ !cancelled() && needs.publish-oci.result == 'success' && inputs.platforms != 'macos-only' }}
+    needs: [prepare, publish-oci]
+    if: ${{ !cancelled() && needs.publish-oci.result == 'success' && needs.prepare.outputs.platforms != 'macos-only' }}
     continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
