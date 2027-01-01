@@ -22,11 +22,11 @@ on:
       macos_runner:
         description: "GitHub macOS runner label (arm64 native or intel universal-SDK arm64 cross-compile)"
         required: false
-        default: "macos-latest"
+        default: "macos-15-intel"
         type: choice
         options:
-          - macos-latest
           - macos-15-intel
+          - macos-latest
           - macos-26-intel
           - macos-26
           - macos-15
@@ -50,7 +50,7 @@ jobs:
           PLAT="${{ inputs.platforms }}"
           [ -n "$PLAT" ] || PLAT="all"
           MAC_OS="${{ inputs.macos_runner }}"
-          [ -n "$MAC_OS" ] || MAC_OS="macos-latest"
+          [ -n "$MAC_OS" ] || MAC_OS="macos-15-intel"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "platforms=${PLAT}" >> "$GITHUB_OUTPUT"
           case "${PLAT}" in
@@ -122,7 +122,7 @@ jobs:
           fi
           cp LICENSE NOTICE AUTHORS.md CITATION.cff README.md server.json "$STAGE/"
           cp -r usb-kit "$STAGE/"
-          if [ "${{ matrix.target }}" = "macos-aarch64" ] && [ "$(uname -m)" = "arm64" ]; then
+          if [ "${{ matrix.target }}" = "macos-aarch64" ]; then
             "./target/release/rustmesh-node" package-macos-app --source-dir "$BIN_SRC" --out "$STAGE" --json
           fi
           "./target/release/rustmesh-node${{ matrix.ext }}" sbom --cargo-lock Cargo.lock --artifacts-dir "$BIN_SRC" --out "dist/rustmesh-${{ needs.prepare.outputs.tag }}-${{ matrix.target }}.cdx.json"
